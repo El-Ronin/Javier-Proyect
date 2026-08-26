@@ -4,5 +4,8 @@ __pycache__/
 .venv/
 venv/
 
+# IDE y configuración de entorno
+.vscode/
+
 # Configuración y credenciales locales
 config/settings.json

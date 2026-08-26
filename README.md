@@ -18,11 +18,16 @@ Servidor local para automatización de tareas, control multimedia y gestión rem
 
 ## Changelog
 
+### v0.4.0
+- Módulo de telemetría de hardware en tiempo real (`plugins/telemetry.py`).
+- Monitorización de porcentaje de CPU, uso/capacidad de memoria RAM y carga/temperatura de GPU.
+- Desacople del cliente frontend en `static/js/dashboard.js` con polling asíncrono.
+
 ### v0.3.0
-- Integración de módulos nativos de Windows para control multimedia y gestión de energía.
-- Rediseño del launcher para ejecución dinámica de comandos y aplicaciones del sistema.
-- Dashboard web modular con categorías separadas de multimedia, entorno y sistema.
-- Plantilla genérica `settings.example.json` para desacople de configuraciones locales.
+- Módulo multimedia nativo para control de volumen y reproducción mediante la API de Windows.
+- Gestión de energía y accesos del sistema (bloqueo, suspensión, escritorio, reinicio y apagado).
+- Rediseño modular del panel táctil web con separación por categorías funcionales.
+- Eliminación de dependencias de rutas fijas y creación de `settings.example.json`.
 
 ### v0.2.1
 - Formulario de autenticación web y gestión de acceso mediante sesiones.

@@ -41,7 +41,45 @@
 <body>
     <h1>J.A.V.I.E.R. CONTROL</h1>
     <div class="container">
-        
+        <!-- Telemetría en Tiempo Real -->
+        <div class="card">
+            <h2>Estado del Sistema</h2>
+            <div style="font-size: 0.85rem; display: flex; flex-direction: column; gap: 8px;">
+                <!-- CPU -->
+                <div>
+                    <div style="display: flex; justify-content: space-between; margin-bottom: 2px;">
+                        <span>CPU: <small id="cpu-info" style="color: #8b949e;">--</small></span>
+                        <span id="cpu-val">--%</span>
+                    </div>
+                    <div style="background: #21262d; border-radius: 4px; height: 6px; overflow: hidden;">
+                        <div id="cpu-bar" style="background: #58a6ff; width: 0%; height: 100%;"></div>
+                    </div>
+                </div>
+
+                <!-- RAM -->
+                <div>
+                    <div style="display: flex; justify-content: space-between; margin-bottom: 2px;">
+                        <span>RAM: <small id="ram-info" style="color: #8b949e;">--</small></span>
+                        <span id="ram-val">--%</span>
+                    </div>
+                    <div style="background: #21262d; border-radius: 4px; height: 6px; overflow: hidden;">
+                        <div id="ram-bar" style="background: #3fb950; width: 0%; height: 100%;"></div>
+                    </div>
+                </div>
+
+                <!-- GPU -->
+                <div>
+                    <div style="display: flex; justify-content: space-between; margin-bottom: 2px;">
+                        <span>GPU: <small id="gpu-info" style="color: #8b949e;">--</small></span>
+                        <span id="gpu-val">--%</span>
+                    </div>
+                    <div style="background: #21262d; border-radius: 4px; height: 6px; overflow: hidden;">
+                        <div id="gpu-bar" style="background: #d29922; width: 0%; height: 100%;"></div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
         <!-- Control de Medios -->
         <div class="card">
             <h2>Multimedia & Audio</h2>
@@ -83,28 +121,6 @@
         <button class="btn-logout" onclick="window.location.href='/logout'">Cerrar Sesión</button>
     </div>
 
-    <script>
-        function enviar(ruta) {
-            const statusDiv = document.getElementById('status');
-            statusDiv.innerText = "Procesando...";
-            
-            fetch(ruta)
-                .then(res => {
-                    if (res.status === 401) {
-                        window.location.href = "/login";
-                        return;
-                    }
-                    return res.json();
-                })
-                .then(data => {
-                    if (data) {
-                        statusDiv.innerText = data.detalle || data.status;
-                    }
-                })
-                .catch(() => {
-                    statusDiv.innerText = "Error de conexión con el host";
-                });
-        }
-    </script>
+    <script src="{{ url_for('static', filename='js/dashboard.js') }}"></script>
 </body>
 </html>

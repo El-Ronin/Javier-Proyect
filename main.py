@@ -1,18 +1,17 @@
-from plugins.system import apagar_equipo, reiniciar_equipo, suspender_equipo, bloquear_sesion, mostrar_escritorio
 from flask import Flask, jsonify, request, render_template, redirect, url_for, session
 from functools import wraps
 import json
 import os
 
 from plugins.launcher import ejecutar_comando
-from plugins.system import apagar_equipo, reiniciar_equipo, suspender_equipo, bloquear_sesion
+from plugins.system import apagar_equipo, reiniciar_equipo, suspender_equipo, bloquear_sesion, mostrar_escritorio
 from plugins.media import ajustar_volumen, alternar_reproduccion, cambiar_pista
+from plugins.telemetry import obtener_estado_sistema
 
 app = Flask(__name__)
 app.secret_key = "clave_secreta_javier_local"
 
 def cargar_configuracion():
-    # Carga settings.json local si existe, de lo contrario settings.example.json
     ruta_local = os.path.join("config", "settings.json")
     ruta_ejemplo = os.path.join("config", "settings.example.json")
     
@@ -72,6 +71,13 @@ def panel_control():
 
 # --- API ENDPOINTS ---
 
+@app.route('/api/telemetria')
+@requerir_login
+def ruta_telemetria():
+    exito, resultado = obtener_estado_sistema()
+    codigo_http = 200 if exito else 500
+    return jsonify({"status": "ok" if exito else "error", "datos": resultado}), codigo_http
+
 @app.route('/api/ejecutar/<id_accion>')
 @requerir_login
 def ruta_ejecutar(id_accion):
@@ -92,7 +98,8 @@ def ruta_sistema(accion):
         "apagar": apagar_equipo,
         "reiniciar": reiniciar_equipo,
         "suspender": suspender_equipo,
-        "bloquear": bloquear_sesion
+        "bloquear": bloquear_sesion,
+        "escritorio": mostrar_escritorio
     }
     
     if accion not in mapa:
@@ -124,20 +131,3 @@ if __name__ == '__main__':
         port=config.get("servidor", {}).get("puerto", 5001),
         debug=True
     )
-
-@app.route('/api/sistema/<accion>')
-@requerir_login
-def ruta_sistema(accion):
-    mapa = {
-        "apagar": apagar_equipo,
-        "reiniciar": reiniciar_equipo,
-        "suspender": suspender_equipo,
-        "bloquear": bloquear_sesion,
-        "escritorio": mostrar_escritorio
-    }
-    
-    if accion not in mapa:
-        return jsonify({"error": "Acción de sistema no válida."}), 400
-
-    exito, mensaje = mapa[accion]()
-    return jsonify({"status": "ok" if exito else "error", "detalle": mensaje}), (200 if exito else 500)
