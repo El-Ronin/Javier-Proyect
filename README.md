@@ -1,22 +1,26 @@
 # Proyecto J.A.V.I.E.R.
 > **Just A Very Ingenious Execution Routine**
 
-Un motor modular de automatización local y ejecución de acciones en segundo plano desarrollado con **Python** y **C++**.
+Servidor local para automatización de tareas y ejecución de aplicaciones en Windows mediante peticiones HTTP.
 
 ## Características
-- **Arquitectura desacoplada:** Configuración centralizada mediante `config.json`.
-- **Ejecución dinámica:** Despacho de aplicaciones y comandos de sistema mediante peticiones locales.
-- **Rendimiento e interoperabilidad:** Integración prevista con módulos nativos de bajo nivel.
+- Configuración externa de rutas mediante archivos JSON.
+- Ejecución dinámica de procesos sin modificar el código fuente.
+- Autenticación básica por token en red local.
 
-## Herramientas
-- **Python 3.x** (Flask, Subprocess, JSON)
-- **C++** (Próximamente: Listener global de sistema)
+## Tecnologías
+- Python 3
+- Flask
 
-## Historial de Versiones (Changelog)
+## Changelog
 
-### v0.1.1 - Parche de Seguridad (Actual)
-* **Seguridad:** Implementación de tokens de autenticación para bloquear accesos no autorizados en red local.
-* **Core:** Enrutador dinámico funcional mediante `settings.json`.
+### v0.1.2
+- Modularización de funciones en el directorio `plugins/`.
+- Implementación de decorador de autenticación para reutilizar la validación de tokens.
 
-### v0.1.0 - Prototipo Base
-* Refactorización inicial y separación del archivo de configuración.
+### v0.1.1
+- Se añadió autenticación por token en las peticiones.
+- Se actualizó el lector de configuración para soportar rutas dinámicas.
+
+### v0.1.0
+- Estructura base del servidor y desacople de rutas.
