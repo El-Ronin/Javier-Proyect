@@ -5,12 +5,14 @@ Servidor local para automatización de tareas y ejecución de aplicaciones en Wi
 
 ## Características
 - Configuración externa de rutas mediante archivos JSON.
-- Ejecución dinámica de procesos sin modificar el código fuente.
-- Autenticación básica por token en red local.
+- Ejecución modular de tareas mediante arquitectura de plugins.
+- Interfaz web táctil responsive para control remoto desde dispositivos móviles.
+- Autenticación mediante formulario de acceso y sesiones web seguras.
 
 ## Tecnologías
 - Python 3
 - Flask
+- HTML5 / CSS3
 
 ## Changelog
 
