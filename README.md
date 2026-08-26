@@ -3,11 +3,11 @@
 
 Un motor modular de automatización local y ejecución de acciones en segundo plano desarrollado con **Python** y **C++**.
 
-## 📌 Características
+## Características
 - **Arquitectura desacoplada:** Configuración centralizada mediante `config.json`.
 - **Ejecución dinámica:** Despacho de aplicaciones y comandos de sistema mediante peticiones locales.
 - **Rendimiento e interoperabilidad:** Integración prevista con módulos nativos de bajo nivel.
 
-## 🛠️ Stack Tecnológico
+## Herramientas
 - **Python 3.x** (Flask, Subprocess, JSON)
 - **C++** (Próximamente: Listener global de sistema)
