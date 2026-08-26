@@ -1,0 +1,16 @@
+{
+  "apps": {
+    "lol": {
+      "path": "C:\\Riot Games\\Riot Client\\RiotClientServices.exe",
+      "args": "--launch-product=league_of_legends --launch-patchline=live"
+    },
+    "musica": {
+      "path": "C:\\Users\\mafer\\AppData\\Local\\youtube_music_desktop_app.exe",
+      "args": ""
+    }
+  },
+  "server": {
+    "host": "0.0.0.0",
+    "port": 5000
+  }
+}
