@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Panel de Control - JAVIER</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            background-color: #121212;
+            color: #ffffff;
+            margin: 0;
+            padding: 20px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+        h1 { font-size: 1.5rem; margin-bottom: 20px; }
+        .grid {
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+            width: 100%;
+            max-width: 320px;
+        }
+        button {
+            background-color: #1f1f1f;
+            color: #ffffff;
+            border: 1px solid #333333;
+            padding: 15px;
+            font-size: 1rem;
+            border-radius: 8px;
+            cursor: pointer;
+            text-transform: uppercase;
+            font-weight: bold;
+        }
+        button:active { background-color: #333333; }
+        .btn-danger { border-color: #772222; color: #ff6666; }
+        #status { margin-top: 20px; font-size: 0.9rem; color: #888888; }
+    </style>
+</head>
+<body>
+    <h1>Panel de Control</h1>
+    <div class="grid">
+        {% for app in apps %}
+        <button onclick="enviarAccion('/ejecutar/{{ app }}')">Abrir {{ app }}</button>
+        {% endfor %}
+        <button class="btn-danger" onclick="enviarAccion('/sistema/apagar')">Apagar PC</button>
+    </div>
+    <div id="status">Listo</div>
+
+    <script>
+        const TOKEN = "{{ token }}";
+
+        function enviarAccion(ruta) {
+            const statusDiv = document.getElementById('status');
+            statusDiv.innerText = "Enviando comando...";
+            
+            fetch(`${ruta}?token=${TOKEN}`)
+                .then(res => res.json())
+                .then(data => {
+                    statusDiv.innerText = data.detalle || data.mensaje || data.status;
+                })
+                .catch(err => {
+                    statusDiv.innerText = "Error de conexion";
+                });
+        }
+    </script>
+</body>
+</html>

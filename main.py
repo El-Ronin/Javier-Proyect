@@ -1,4 +1,4 @@
-from flask import Flask, jsonify, request
+from flask import Flask, jsonify, request, render_template
 from functools import wraps
 import json
 import os
@@ -13,7 +13,6 @@ def cargar_configuracion():
     with open(ruta_config, "r", encoding="utf-8") as archivo:
         return json.load(archivo)
 
-# Decorador para validar el token en cualquier ruta
 def requerir_token(f):
     @wraps(f)
     def decorada(*args, **kwargs):
@@ -26,6 +25,14 @@ def requerir_token(f):
         return f(*args, **kwargs)
     return decorada
 
+# Vista principal para el celular
+@app.route('/')
+def panel_control():
+    config = cargar_configuracion()
+    apps = list(config.get("aplicaciones", {}).keys())
+    token = config.get("seguridad", {}).get("token", "")
+    return render_template("index.html", apps=apps, token=token)
+
 @app.route('/ejecutar/<comando>')
 @requerir_token
 def ruta_ejecutar(comando):
@@ -34,7 +41,7 @@ def ruta_ejecutar(comando):
     args = config.get("argumentos", {})
 
     if comando not in apps:
-        return jsonify({"error": f"Comando '{comando}' no encontrado en la configuracion."}), 404
+        return jsonify({"error": f"Comando '{comando}' no encontrado."}), 404
 
     exito, mensaje = ejecutar_aplicacion(apps[comando], args.get(comando, ""))
     codigo_http = 200 if exito else 500

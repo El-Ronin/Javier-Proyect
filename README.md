@@ -14,6 +14,10 @@ Servidor local para automatización de tareas y ejecución de aplicaciones en Wi
 
 ## Changelog
 
+### v0.2.0
+- Interfaz web táctil para control remoto desde dispositivos externos.
+- Carga dinámica de botones basada en `settings.json`.
+
 ### v0.1.2
 - Modularización de funciones en el directorio `plugins/`.
 - Implementación de decorador de autenticación para reutilizar la validación de tokens.
