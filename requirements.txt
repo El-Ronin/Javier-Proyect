@@ -2,3 +2,5 @@ Flask
 Werkzeug
 psutil
 gputil
+setuptools
+wmi
