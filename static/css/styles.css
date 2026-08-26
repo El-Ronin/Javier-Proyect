@@ -277,3 +277,35 @@ input[type="password"]:focus {
     stroke-linecap: round;
     stroke-linejoin: round;
 }
+
+/* Input del PIN de consola para Setup */
+.pin-input {
+    width: 100%;
+    height: 46px;
+    padding: 10px 14px;
+    margin-bottom: 12px;
+    background: #0d1117;
+    border: 1px solid #30363d;
+    border-radius: 6px;
+    color: #58a6ff;
+    font-family: 'Consolas', 'Courier New', monospace;
+    font-size: 1rem;
+    font-weight: 600;
+    letter-spacing: 2px;
+    outline: none;
+    box-sizing: border-box;
+    transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.pin-input:focus {
+    border-color: #58a6ff;
+    box-shadow: 0 0 0 3px rgba(88, 166, 255, 0.2);
+}
+
+.pin-input::placeholder {
+    color: #484f58;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    font-size: 0.9rem;
+    letter-spacing: normal;
+    font-weight: normal;
+}

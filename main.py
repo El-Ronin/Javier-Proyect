@@ -25,10 +25,22 @@ def guardar_configuracion(datos):
     with open(RUTA_CONFIG, "w", encoding="utf-8") as archivo:
         json.dump(datos, archivo, indent=4)
 
-config_inicial = cargar_configuracion()
+config = cargar_configuracion()
+
+# Si no hay token configurado, creamos un PIN de verificación temporal en consola
+PIN_SETUP_TEMPORAL = None
+if not config.get("seguridad", {}).get("token_hash"):
+    PIN_SETUP_TEMPORAL = secrets.token_hex(3).upper()  # Ej: "9B2F1A"
+    print("\n" + "=" * 50)
+    print(f" [J.A.V.I.E.R.] PIN DE CONFIGURACIÓN INICIAL: {PIN_SETUP_TEMPORAL}")
+    print(" Ingresa este PIN en la web para definir tu contraseña.")
+    print("=" * 50 + "\n")
 
 app = Flask(__name__)
-app.secret_key = config_inicial.get("seguridad", {}).get("secret_key", secrets.token_hex(24))
+
+# Asegura que siempre exista una secret_key válida en memoria
+clave_secreta = config.get("seguridad", {}).get("secret_key")
+app.secret_key = clave_secreta if clave_secreta else secrets.token_hex(32)
 
 app.config.update(
     SESSION_COOKIE_HTTPONLY=True,
@@ -36,9 +48,7 @@ app.config.update(
 )
 
 def sistema_configurado():
-    config = cargar_configuracion()
-    # Verifica si existe un token o hash configurado
-    return bool(config.get("seguridad", {}).get("token_hash") or config.get("seguridad", {}).get("token"))
+    return bool(config.get("seguridad", {}).get("token_hash"))
 
 def requerir_login(f):
     @wraps(f)
@@ -61,27 +71,35 @@ def requerir_login(f):
 
 @app.route('/setup', methods=['GET', 'POST'])
 def setup():
+    global PIN_SETUP_TEMPORAL, config
     if sistema_configurado():
         return redirect(url_for('login'))
 
     error = None
     if request.method == 'POST':
-        clave = request.form.get("password", "").strip()
-        if len(clave) < 4:
+        pin_ingresado = request.form.get("setup_pin", "").strip().upper()
+        clave_elegida = request.form.get("password", "").strip()
+
+        if pin_ingresado != PIN_SETUP_TEMPORAL:
+            error = "El PIN de verificación de consola es incorrecto."
+        elif len(clave_elegida) < 4:
             error = "La contraseña debe tener al menos 4 caracteres."
         else:
-            config = cargar_configuracion()
             if "seguridad" not in config:
                 config["seguridad"] = {}
             if "servidor" not in config:
                 config["servidor"] = {"host": "0.0.0.0", "puerto": 5001}
 
-            config["seguridad"]["token_hash"] = generate_password_hash(clave, method="scrypt")
-            config["seguridad"]["secret_key"] = secrets.token_hex(32)
-            # Limpiamos token plano antiguo si existiera
+            nueva_secret_key = secrets.token_hex(32)
+            config["seguridad"]["token_hash"] = generate_password_hash(clave_elegida, method="scrypt")
+            config["seguridad"]["secret_key"] = nueva_secret_key
             config["seguridad"].pop("token", None)
 
             guardar_configuracion(config)
+            
+            # Asignación de la secret key generada en caliente a Flask
+            app.secret_key = nueva_secret_key
+            PIN_SETUP_TEMPORAL = None  # Se destruye el PIN temporal
             session["autenticado"] = True
             return redirect(url_for('panel_control'))
 
@@ -97,20 +115,10 @@ def login():
 
     error = None
     if request.method == 'POST':
-        config = cargar_configuracion()
-        seguridad = config.get("seguridad", {})
-        hash_almacenado = seguridad.get("token_hash")
-        token_plano = seguridad.get("token")
+        hash_guardado = config.get("seguridad", {}).get("token_hash", "")
         clave_ingresada = request.form.get("password", "").strip()
 
-        # Validación con hash o fallback a token plano
-        valido = False
-        if hash_almacenado:
-            valido = check_password_hash(hash_almacenado, clave_ingresada)
-        elif token_plano:
-            valido = (clave_ingresada == token_plano)
-
-        if valido:
+        if hash_guardado and check_password_hash(hash_guardado, clave_ingresada):
             session["autenticado"] = True
             return redirect(url_for('panel_control'))
         else:
@@ -126,7 +134,6 @@ def logout():
 @app.route('/')
 @requerir_login
 def panel_control():
-    config = cargar_configuracion()
     acciones = config.get("acciones", {})
     return render_template("index.html", acciones=acciones)
 
@@ -142,14 +149,10 @@ def ruta_telemetria():
 @app.route('/api/ejecutar/<id_accion>')
 @requerir_login
 def ruta_ejecutar(id_accion):
-    config = cargar_configuracion()
     acciones = config.get("acciones", {})
-
     if id_accion not in acciones:
         return jsonify({"error": f"Acción '{id_accion}' no registrada."}), 404
-
-    comando = acciones[id_accion].get("comando", "")
-    exito, mensaje = ejecutar_comando(comando)
+    exito, mensaje = ejecutar_comando(acciones[id_accion].get("comando", ""))
     return jsonify({"status": "ok" if exito else "error", "detalle": mensaje}), (200 if exito else 500)
 
 @app.route('/api/sistema/<accion>')
@@ -162,10 +165,8 @@ def ruta_sistema(accion):
         "bloquear": bloquear_sesion,
         "escritorio": mostrar_escritorio
     }
-    
     if accion not in mapa:
-        return jsonify({"error": "Acción de sistema no válida."}), 400
-
+        return jsonify({"error": "Acción no válida."}), 400
     exito, mensaje = mapa[accion]()
     return jsonify({"status": "ok" if exito else "error", "detalle": mensaje}), (200 if exito else 500)
 
@@ -181,12 +182,10 @@ def ruta_media(accion):
     elif accion == "anterior":
         exito, mensaje = cambiar_pista(siguiente=False)
     else:
-        return jsonify({"error": "Acción multimedia no válida."}), 400
-
+        return jsonify({"error": "Acción no válida."}), 400
     return jsonify({"status": "ok" if exito else "error", "detalle": mensaje}), (200 if exito else 500)
 
 if __name__ == '__main__':
-    config = cargar_configuracion()
     app.run(
         host=config.get("servidor", {}).get("host", "0.0.0.0"),
         port=config.get("servidor", {}).get("puerto", 5001),

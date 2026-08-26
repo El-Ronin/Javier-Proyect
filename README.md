@@ -18,10 +18,15 @@ Servidor local para automatización de tareas, control multimedia y gestión rem
 
 ## Changelog
 
+### v0.4.5
+- Implementación de eguridad en Setup (PIN Efímero) Generación de código temporal único en consola local para impedir secuestros remotos del asistente `/setup`.
+- Desacople Frontend Creación de `static/js/auth.js` eliminando scripts embebidos en plantillas HTML.
+- Unificación Visual Estandarización de componentes de entrada (`.pin-input` y `.password-wrapper`) en `styles.css`.
+
 ### v0.4.4
 - Implementación de la vista `/setup` para inicialización visual del sistema sin manipulación manual de archivos.
 - Seguridad criptográfica Implementación de hashing automático de credenciales con `scrypt` (`werkzeug.security`) y protección de cookies de sesión (`HttpOnly`, `SameSite=Lax`).
-- Implementación de soporte multidispositivo gestión concurrente de sesiones autenticadas sin requerir dependencias externas.
+- Implementación de soporte multidispositivo gestión concurrente de sesiones autenticadas sin requerir dependencias externas.  
 
 ### v0.4.3
 - Mejora de UX en Autenticación: Incorporación del toggle de visibilidad (mostrar/ocultar) para el campo de contraseña/token en la vista de login.

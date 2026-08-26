@@ -66,4 +66,4 @@ function actualizarTelemetria() {
 
 // Iniciar monitoreo
 actualizarTelemetria();
-setInterval(actualizarTelemetria, 3000);
+setInterval(actualizarTelemetria, 1000);

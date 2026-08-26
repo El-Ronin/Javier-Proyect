@@ -10,17 +10,19 @@
     <h1>J.A.V.I.E.R.</h1>
     <div class="container">
         <div class="card">
-            <h2>Bienvenido</h2>
+            <h2>CONFIGURACIÓN INICIAL</h2>
             <p style="font-size: 0.85rem; color: #8b949e; margin-bottom: 14px; line-height: 1.4;">
-                Crea una contraseña maestra para proteger el acceso a tu equipo desde tus otros dispositivos.
+                Ingresa el PIN mostrado en la consola del PC y define tu contraseña personal.
             </p>
             {% if error %}
             <div class="error-msg" style="margin-bottom: 12px;">{{ error }}</div>
             {% endif %}
             <form method="POST">
-                <div class="password-wrapper">
-                    <input type="password" id="token-input" name="password" placeholder="Define tu clave de acceso..." required autofocus>
-                    <button type="button" class="btn-toggle-eye" id="btn-toggle" onclick="alternarVisibilidad()" aria-label="Mostrar u ocultar contraseña">
+                <input type="text" name="setup_pin" class="pin-input" placeholder="PIN de consola (ej. 9B2F1A)" maxlength="6" autocomplete="off" required autofocus>
+                
+                <div class="password-wrapper" style="margin-bottom: 14px;">
+                    <input type="password" id="token-input" name="password" placeholder="Tu nueva contraseña..." required>
+                    <button type="button" class="btn-toggle-eye" id="btn-toggle" aria-label="Mostrar u ocultar contraseña">
                         <svg id="icon-eye" viewBox="0 0 24 24">
                             <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
                             <circle cx="12" cy="12" r="3"></circle>
@@ -31,27 +33,11 @@
                         </svg>
                     </button>
                 </div>
-                <button type="submit" class="btn-submit">Guardar y Comenzar</button>
+                <button type="submit" class="btn-submit">Guardar y Vincular</button>
             </form>
         </div>
     </div>
 
-    <script>
-        function alternarVisibilidad() {
-            const input = document.getElementById('token-input');
-            const iconEye = document.getElementById('icon-eye');
-            const iconEyeOff = document.getElementById('icon-eye-off');
-
-            if (input.type === 'password') {
-                input.type = 'text';
-                iconEye.style.display = 'none';
-                iconEyeOff.style.display = 'block';
-            } else {
-                input.type = 'password';
-                iconEye.style.display = 'block';
-                iconEyeOff.style.display = 'none';
-            }
-        }
-    </script>
+    <script src="{{ url_for('static', filename='js/auth.js') }}"></script>
 </body>
 </html>
