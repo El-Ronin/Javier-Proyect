@@ -1,35 +1,54 @@
-from flask import Flask, jsonify, request, render_template, redirect, url_for, session
-from functools import wraps
 import json
 import os
+import secrets
+from functools import wraps
+from flask import Flask, jsonify, request, render_template, redirect, url_for, session
+from werkzeug.security import generate_password_hash, check_password_hash
 
 from plugins.launcher import ejecutar_comando
 from plugins.system import apagar_equipo, reiniciar_equipo, suspender_equipo, bloquear_sesion, mostrar_escritorio
 from plugins.media import ajustar_volumen, alternar_reproduccion, cambiar_pista
 from plugins.telemetry import obtener_estado_sistema
 
-app = Flask(__name__)
-app.secret_key = "clave_secreta_javier_local"
+RUTA_CONFIG = os.path.join("config", "settings.json")
+RUTA_EJEMPLO = os.path.join("config", "settings.example.json")
 
 def cargar_configuracion():
-    ruta_local = os.path.join("config", "settings.json")
-    ruta_ejemplo = os.path.join("config", "settings.example.json")
-    
-    ruta_final = ruta_local if os.path.exists(ruta_local) else ruta_ejemplo
+    ruta_final = RUTA_CONFIG if os.path.exists(RUTA_CONFIG) else RUTA_EJEMPLO
+    if not os.path.exists(ruta_final):
+        return {}
     with open(ruta_final, "r", encoding="utf-8") as archivo:
         return json.load(archivo)
+
+def guardar_configuracion(datos):
+    os.makedirs("config", exist_ok=True)
+    with open(RUTA_CONFIG, "w", encoding="utf-8") as archivo:
+        json.dump(datos, archivo, indent=4)
+
+config_inicial = cargar_configuracion()
+
+app = Flask(__name__)
+app.secret_key = config_inicial.get("seguridad", {}).get("secret_key", secrets.token_hex(24))
+
+app.config.update(
+    SESSION_COOKIE_HTTPONLY=True,
+    SESSION_COOKIE_SAMESITE="Lax"
+)
+
+def sistema_configurado():
+    config = cargar_configuracion()
+    # Verifica si existe un token o hash configurado
+    return bool(config.get("seguridad", {}).get("token_hash") or config.get("seguridad", {}).get("token"))
 
 def requerir_login(f):
     @wraps(f)
     def decorada(*args, **kwargs):
+        if not sistema_configurado():
+            if request.path.startswith('/api/'):
+                return jsonify({"error": "Sistema no configurado."}), 401
+            return redirect(url_for('setup'))
+
         if session.get("autenticado"):
-            return f(*args, **kwargs)
-            
-        config = cargar_configuracion()
-        token_servidor = config.get("seguridad", {}).get("token", "")
-        token_recibido = request.args.get("token")
-        
-        if token_recibido and token_recibido == token_servidor:
             return f(*args, **kwargs)
             
         if request.path.startswith('/api/'):
@@ -38,22 +57,64 @@ def requerir_login(f):
         return redirect(url_for('login'))
     return decorada
 
+# --- VISTAS DE AUTENTICACIÓN Y SETUP ---
+
+@app.route('/setup', methods=['GET', 'POST'])
+def setup():
+    if sistema_configurado():
+        return redirect(url_for('login'))
+
+    error = None
+    if request.method == 'POST':
+        clave = request.form.get("password", "").strip()
+        if len(clave) < 4:
+            error = "La contraseña debe tener al menos 4 caracteres."
+        else:
+            config = cargar_configuracion()
+            if "seguridad" not in config:
+                config["seguridad"] = {}
+            if "servidor" not in config:
+                config["servidor"] = {"host": "0.0.0.0", "puerto": 5001}
+
+            config["seguridad"]["token_hash"] = generate_password_hash(clave, method="scrypt")
+            config["seguridad"]["secret_key"] = secrets.token_hex(32)
+            # Limpiamos token plano antiguo si existiera
+            config["seguridad"].pop("token", None)
+
+            guardar_configuracion(config)
+            session["autenticado"] = True
+            return redirect(url_for('panel_control'))
+
+    return render_template("setup.html", error=error)
+
 @app.route('/login', methods=['GET', 'POST'])
 def login():
+    if not sistema_configurado():
+        return redirect(url_for('setup'))
+
     if session.get("autenticado"):
         return redirect(url_for('panel_control'))
 
     error = None
     if request.method == 'POST':
         config = cargar_configuracion()
-        token_servidor = config.get("seguridad", {}).get("token", "")
-        clave_ingresada = request.form.get("password")
-        
-        if clave_ingresada == token_servidor:
+        seguridad = config.get("seguridad", {})
+        hash_almacenado = seguridad.get("token_hash")
+        token_plano = seguridad.get("token")
+        clave_ingresada = request.form.get("password", "").strip()
+
+        # Validación con hash o fallback a token plano
+        valido = False
+        if hash_almacenado:
+            valido = check_password_hash(hash_almacenado, clave_ingresada)
+        elif token_plano:
+            valido = (clave_ingresada == token_plano)
+
+        if valido:
             session["autenticado"] = True
             return redirect(url_for('panel_control'))
         else:
-            error = "Token incorrecto"
+            error = "Contraseña no válida."
 
     return render_template("login.html", error=error)
 
