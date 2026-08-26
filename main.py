@@ -1,17 +1,23 @@
+from plugins.system import apagar_equipo, reiniciar_equipo, suspender_equipo, bloquear_sesion, mostrar_escritorio
 from flask import Flask, jsonify, request, render_template, redirect, url_for, session
 from functools import wraps
 import json
 import os
 
-from plugins.launcher import ejecutar_aplicacion
-from plugins.system import apagar_equipo
+from plugins.launcher import ejecutar_comando
+from plugins.system import apagar_equipo, reiniciar_equipo, suspender_equipo, bloquear_sesion
+from plugins.media import ajustar_volumen, alternar_reproduccion, cambiar_pista
 
 app = Flask(__name__)
 app.secret_key = "clave_secreta_javier_local"
 
 def cargar_configuracion():
-    ruta_config = os.path.join("config", "settings.json")
-    with open(ruta_config, "r", encoding="utf-8") as archivo:
+    # Carga settings.json local si existe, de lo contrario settings.example.json
+    ruta_local = os.path.join("config", "settings.json")
+    ruta_ejemplo = os.path.join("config", "settings.example.json")
+    
+    ruta_final = ruta_local if os.path.exists(ruta_local) else ruta_ejemplo
+    with open(ruta_final, "r", encoding="utf-8") as archivo:
         return json.load(archivo)
 
 def requerir_login(f):
@@ -27,8 +33,8 @@ def requerir_login(f):
         if token_recibido and token_recibido == token_servidor:
             return f(*args, **kwargs)
             
-        if request.path.startswith('/ejecutar') or request.path.startswith('/sistema'):
-            return jsonify({"error": "Acceso denegado. Autenticacion requerida."}), 401
+        if request.path.startswith('/api/'):
+            return jsonify({"error": "Acceso denegado. Autenticación requerida."}), 401
             
         return redirect(url_for('login'))
     return decorada
@@ -61,34 +67,77 @@ def logout():
 @requerir_login
 def panel_control():
     config = cargar_configuracion()
-    apps = list(config.get("aplicaciones", {}).keys())
-    return render_template("index.html", apps=apps)
+    acciones = config.get("acciones", {})
+    return render_template("index.html", acciones=acciones)
 
-@app.route('/ejecutar/<comando>')
+# --- API ENDPOINTS ---
+
+@app.route('/api/ejecutar/<id_accion>')
 @requerir_login
-def ruta_ejecutar(comando):
+def ruta_ejecutar(id_accion):
     config = cargar_configuracion()
-    apps = config.get("aplicaciones", {})
-    args = config.get("argumentos", {})
+    acciones = config.get("acciones", {})
 
-    if comando not in apps:
-        return jsonify({"error": f"Comando '{comando}' no encontrado."}), 404
+    if id_accion not in acciones:
+        return jsonify({"error": f"Acción '{id_accion}' no registrada."}), 404
 
-    exito, mensaje = ejecutar_aplicacion(apps[comando], args.get(comando, ""))
-    codigo_http = 200 if exito else 500
-    return jsonify({"status": "ok" if exito else "error", "detalle": mensaje}), codigo_http
+    comando = acciones[id_accion].get("comando", "")
+    exito, mensaje = ejecutar_comando(comando)
+    return jsonify({"status": "ok" if exito else "error", "detalle": mensaje}), (200 if exito else 500)
 
-@app.route('/sistema/apagar')
+@app.route('/api/sistema/<accion>')
 @requerir_login
-def ruta_apagar():
-    exito, mensaje = apagar_equipo()
-    codigo_http = 200 if exito else 500
-    return jsonify({"status": "ok" if exito else "error", "detalle": mensaje}), codigo_http
+def ruta_sistema(accion):
+    mapa = {
+        "apagar": apagar_equipo,
+        "reiniciar": reiniciar_equipo,
+        "suspender": suspender_equipo,
+        "bloquear": bloquear_sesion
+    }
+    
+    if accion not in mapa:
+        return jsonify({"error": "Acción de sistema no válida."}), 400
+
+    exito, mensaje = mapa[accion]()
+    return jsonify({"status": "ok" if exito else "error", "detalle": mensaje}), (200 if exito else 500)
+
+@app.route('/api/media/<accion>')
+@requerir_login
+def ruta_media(accion):
+    if accion in ["subir", "bajar", "mutear"]:
+        exito, mensaje = ajustar_volumen(accion)
+    elif accion == "play_pause":
+        exito, mensaje = alternar_reproduccion()
+    elif accion == "siguiente":
+        exito, mensaje = cambiar_pista(siguiente=True)
+    elif accion == "anterior":
+        exito, mensaje = cambiar_pista(siguiente=False)
+    else:
+        return jsonify({"error": "Acción multimedia no válida."}), 400
+
+    return jsonify({"status": "ok" if exito else "error", "detalle": mensaje}), (200 if exito else 500)
 
 if __name__ == '__main__':
     config = cargar_configuracion()
     app.run(
-        host=config["servidor"]["host"],
-        port=config["servidor"]["puerto"],
+        host=config.get("servidor", {}).get("host", "0.0.0.0"),
+        port=config.get("servidor", {}).get("puerto", 5001),
         debug=True
     )
+
+@app.route('/api/sistema/<accion>')
+@requerir_login
+def ruta_sistema(accion):
+    mapa = {
+        "apagar": apagar_equipo,
+        "reiniciar": reiniciar_equipo,
+        "suspender": suspender_equipo,
+        "bloquear": bloquear_sesion,
+        "escritorio": mostrar_escritorio
+    }
+    
+    if accion not in mapa:
+        return jsonify({"error": "Acción de sistema no válida."}), 400
+
+    exito, mensaje = mapa[accion]()
+    return jsonify({"status": "ok" if exito else "error", "detalle": mensaje}), (200 if exito else 500)

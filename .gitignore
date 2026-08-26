@@ -1,4 +1,8 @@
-.vscode/
+# Entornos virtuales y caché
 __pycache__/
-*.pyc
-.env
+*.py[cod]
+.venv/
+venv/
+
+# Configuración y credenciales locales
+config/settings.json
