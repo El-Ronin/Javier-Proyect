@@ -18,6 +18,10 @@ Servidor local para automatización de tareas, control multimedia y gestión rem
 
 ## Changelog
 
+### v0.4.3
+- Mejora de UX en Autenticación: Incorporación del toggle de visibilidad (mostrar/ocultar) para el campo de contraseña/token en la vista de login.
+- Ajustes de UI: Nuevo componente `.password-wrapper` en `static/css/styles.css` para el posicionamiento responsivo del botón de alternancia.
+
 ### v0.4.2
 - Fix: Restauración del dispatcher de eventos `enviar()` en `static/js/dashboard.js` para controles de sistema y medios. 
 

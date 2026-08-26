@@ -215,3 +215,65 @@ input[type="password"]:focus {
     25% { transform: translateX(-4px); }
     75% { transform: translateX(4px); }
 }
+
+/* Contenedor del campo de contraseña */
+.password-wrapper {
+    position: relative;
+    width: 100%;
+    display: flex;
+    align-items: center;
+}
+
+.password-wrapper input {
+    width: 100%;
+    padding: 12px 42px 12px 14px; /* Espacio extra a la derecha para no tapar el texto */
+    background: #0d1117;
+    border: 1px solid #30363d;
+    color: #e6edf3;
+    border-radius: 8px;
+    font-size: 0.9rem;
+    outline: none;
+    transition: border-color 0.2s, box-shadow 0.2s;
+}
+
+.password-wrapper input:focus {
+    border-color: #58a6ff;
+    box-shadow: 0 0 0 3px rgba(88, 166, 255, 0.15);
+}
+
+/* Botón de alternancia de visibilidad */
+.btn-toggle-eye {
+    position: absolute;
+    right: 12px;
+    top: 50%;
+    transform: translateY(-50%);
+    background: transparent;
+    border: none;
+    box-shadow: none;
+    cursor: pointer;
+    padding: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: #8b949e;
+    transition: color 0.15s ease;
+}
+
+.btn-toggle-eye:hover {
+    background: transparent;
+    color: #58a6ff;
+}
+
+.btn-toggle-eye:active {
+    transform: translateY(-50%) scale(0.92);
+}
+
+.btn-toggle-eye svg {
+    width: 18px;
+    height: 18px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
