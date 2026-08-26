@@ -14,6 +14,10 @@ Servidor local para automatización de tareas y ejecución de aplicaciones en Wi
 
 ## Changelog
 
+### v0.2.1
+- Formulario de autenticación web y gestión de acceso mediante sesiones.
+- Corrección en la protección de endpoints y eliminación de tokens expuestos en la interfaz.
+
 ### v0.2.0
 - Interfaz web táctil para control remoto desde dispositivos externos.
 - Carga dinámica de botones basada en `settings.json`.

@@ -36,6 +36,7 @@
         }
         button:active { background-color: #333333; }
         .btn-danger { border-color: #772222; color: #ff6666; }
+        .btn-logout { border-color: #444; color: #aaa; margin-top: 10px; font-size: 0.8rem; }
         #status { margin-top: 20px; font-size: 0.9rem; color: #888888; }
     </style>
 </head>
@@ -46,20 +47,27 @@
         <button onclick="enviarAccion('/ejecutar/{{ app }}')">Abrir {{ app }}</button>
         {% endfor %}
         <button class="btn-danger" onclick="enviarAccion('/sistema/apagar')">Apagar PC</button>
+        <button class="btn-logout" onclick="window.location.href='/logout'">Cerrar Sesión</button>
     </div>
     <div id="status">Listo</div>
 
     <script>
-        const TOKEN = "{{ token }}";
-
         function enviarAccion(ruta) {
             const statusDiv = document.getElementById('status');
             statusDiv.innerText = "Enviando comando...";
             
-            fetch(`${ruta}?token=${TOKEN}`)
-                .then(res => res.json())
+            fetch(ruta)
+                .then(res => {
+                    if (res.status === 401) {
+                        window.location.href = "/login";
+                        return;
+                    }
+                    return res.json();
+                })
                 .then(data => {
-                    statusDiv.innerText = data.detalle || data.mensaje || data.status;
+                    if (data) {
+                        statusDiv.innerText = data.detalle || data.mensaje || data.status;
+                    }
                 })
                 .catch(err => {
                     statusDiv.innerText = "Error de conexion";
