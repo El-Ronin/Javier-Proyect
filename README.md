@@ -11,3 +11,12 @@ Un motor modular de automatización local y ejecución de acciones en segundo pl
 ## Herramientas
 - **Python 3.x** (Flask, Subprocess, JSON)
 - **C++** (Próximamente: Listener global de sistema)
+
+## Historial de Versiones (Changelog)
+
+### v0.1.1 - Parche de Seguridad (Actual)
+* **Seguridad:** Implementación de tokens de autenticación para bloquear accesos no autorizados en red local.
+* **Core:** Enrutador dinámico funcional mediante `settings.json`.
+
+### v0.1.0 - Prototipo Base
+* Refactorización inicial y separación del archivo de configuración.
