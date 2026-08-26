@@ -18,6 +18,9 @@ Servidor local para automatización de tareas, control multimedia y gestión rem
 
 ## Changelog
 
+### v0.4.2
+- Fix: Restauración del dispatcher de eventos `enviar()` en `static/js/dashboard.js` para controles de sistema y medios.
+
 ### v0.4.1
 - Desacople completo de la capa de presentación en `static/css/styles.css`.
 - Rediseño visual del dashboard y login con estética glassmorphism, micro-animaciones táctiles y transiciones fluidas en barras de estado.
