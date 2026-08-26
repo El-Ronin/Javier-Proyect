@@ -18,6 +18,11 @@ Servidor local para automatización de tareas, control multimedia y gestión rem
 
 ## Changelog
 
+### v0.4.1
+- Desacople completo de la capa de presentación en `static/css/styles.css`.
+- Rediseño visual del dashboard y login con estética glassmorphism, micro-animaciones táctiles y transiciones fluidas en barras de estado.
+- Optimización de espaciados, feedback de interacción y manejo de errores visuales.
+
 ### v0.4.0
 - Módulo de telemetría de hardware en tiempo real (`plugins/telemetry.py`).
 - Monitorización de porcentaje de CPU, uso/capacidad de memoria RAM y carga/temperatura de GPU.
