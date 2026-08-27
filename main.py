@@ -4,7 +4,7 @@ import secrets
 from functools import wraps
 from flask import Flask, jsonify, request, render_template, redirect, url_for, session
 from werkzeug.security import generate_password_hash, check_password_hash
-
+from plugins.processes import obtener_top_procesos, terminar_proceso_por_nombre
 from plugins.launcher import ejecutar_comando
 from plugins.system import apagar_equipo, reiniciar_equipo, suspender_equipo, bloquear_sesion, mostrar_escritorio
 from plugins.media import ajustar_volumen, alternar_reproduccion, cambiar_pista
@@ -185,9 +185,21 @@ def ruta_media(accion):
         return jsonify({"error": "Acción no válida."}), 400
     return jsonify({"status": "ok" if exito else "error", "detalle": mensaje}), (200 if exito else 500)
 
+@app.route('/api/procesos')
+@requerir_login
+def ruta_procesos():
+    criterio = request.args.get('ordenar', 'ram')
+    limite = request.args.get('limite', default=3, type=int)
+    exito, resultado = obtener_top_procesos(ordenar_por=criterio, limite=limite)
+    codigo_http = 200 if exito else 500
+    return jsonify({"status": "ok" if exito else "error", "criterio": criterio, "procesos": resultado}), codigo_http
+
+@app.route('/api/procesos/matar/<nombre>', methods=['POST'])
+@requerir_login
+def ruta_matar_proceso(nombre):
+    exito, mensaje = terminar_proceso_por_nombre(nombre)
+    codigo_http = 200 if exito else 400
+    return jsonify({"status": "ok" if exito else "error", "detalle": mensaje}), codigo_http
+
 if __name__ == '__main__':
-    app.run(
-        host=config.get("servidor", {}).get("host", "0.0.0.0"),
-        port=config.get("servidor", {}).get("puerto", 5001),
-        debug=True
-    )
+    app.run(host="0.0.0.0", port=5001, debug=False)

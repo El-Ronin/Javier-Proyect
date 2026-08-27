@@ -18,6 +18,13 @@ Servidor local para automatización de tareas, control multimedia y gestión rem
 
 ## Changelog
 
+### v0.5.0
+- Gestor de Procesos en Tiempo Real: Nuevo módulo `plugins/processes.py` para monitoreo y administración activa de aplicaciones del sistema.
+- Agrupación Inteligente y Métricas Agregadas: Consolidación de subprocesos/instancias bajo el proceso padre con cálculo unificado de RAM, CPU e I/O.
+- Filtrado y Ordenamiento Dinámico: Capacidad de ordenar en vivo por uso de RAM, CPU o I/O desde el frontend.
+- Vista Colapsable / Expandible: Panel responsivo con visualización compacta (Top 3) y modo extendido de inspección (Top 10).
+- Terminación Segura de Procesos: Endpoint `/api/procesos/matar/<nombre>` con ejecución forzada en árbol (`taskkill /F /T`) y lista de exclusión para procesos críticos del sistema operativo.
+
 ### v0.4.5
 - Implementación de eguridad en Setup (PIN Efímero) Generación de código temporal único en consola local para impedir secuestros remotos del asistente `/setup`.
 - Desacople Frontend Creación de `static/js/auth.js` eliminando scripts embebidos en plantillas HTML.

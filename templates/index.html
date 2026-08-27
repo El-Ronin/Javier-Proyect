@@ -73,6 +73,28 @@
             </div>
         </div>
 
+        <!-- Procesos Activos -->
+        <div class="card">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;">
+                <h2>PROCESOS ACTIVOS</h2>
+                <div class="filter-group">
+                    <button class="btn-filter active" data-criterio="ram">RAM</button>
+                    <button class="btn-filter" data-criterio="cpu">CPU</button>
+                    <button class="btn-filter" data-criterio="disco">Disco</button>
+                </div>
+            </div>
+            
+            <!-- El contenedor SOLO debe tener el texto inicial -->
+            <div id="lista-procesos" class="process-list">
+                <p style="color: #8b949e; font-size: 0.85rem; text-align: center;">Cargando procesos...</p>
+            </div>
+
+            <!-- El botón va AFUERA de lista-procesos -->
+            <button id="btn-toggle-procesos" class="btn-expand-processes" type="button">
+                Ver más (Top 10) ▼
+            </button>
+        </div>
+        
         <!-- Control de Sistema -->
         <div class="card">
             <h2>Gestión de Sistema</h2>

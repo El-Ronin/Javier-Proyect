@@ -1,8 +1,14 @@
 import psutil
 import GPUtil
 import wmi
+import os
+import psutil
 
 _wmi_handle = None
+
+def ram_servidor_mb():
+    proceso = psutil.Process(os.getpid())
+    return round(proceso.memory_info().rss / (1024 * 1024), 2)
 
 def _obtener_temp_cpu():
     global _wmi_handle
