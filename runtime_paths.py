@@ -56,3 +56,11 @@ def get_log_file() -> str:
 
 def get_icon_path() -> str:
     return os.path.join(get_bundle_dir(), "assets", "javier.ico")
+
+
+def get_bin_dir() -> str:
+    return os.path.join(get_data_dir(), "bin")
+
+
+def get_cloudflared_path() -> str:
+    return os.path.join(get_bin_dir(), "cloudflared.exe")

@@ -4,6 +4,11 @@
         "host": "0.0.0.0",
         "puerto": 5001
     },
+    "tunel": {
+        "activo": true,
+        "token": "",
+        "dominio_fijo": ""
+    },
     "acciones": {
         "administrador_tareas": {
             "comando": "taskmgr",

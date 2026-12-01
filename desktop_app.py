@@ -20,6 +20,7 @@ import winerror
 from werkzeug.serving import make_server
 
 import main as javier_server
+from plugins.tunnel import CloudflareTunnelManager
 from runtime_paths import (
     get_exe_dir,
     get_icon_path,
@@ -39,6 +40,8 @@ CMD_CHECK_UPDATES = 1003
 CMD_TOGGLE_STARTUP = 1004
 CMD_OPEN_LOGS = 1005
 CMD_EXIT = 1006
+CMD_COPY_GLOBAL = 1007
+CMD_TOGGLE_TUNNEL = 1008
 
 WM_TRAY_CALLBACK = win32con.WM_USER + 20
 WM_TRAY_BALLOON = win32con.WM_USER + 21
@@ -177,10 +180,16 @@ def activar_inicio_windows(activar: bool) -> bool:
 
 
 class TrayIconThread(threading.Thread):
-    def __init__(self, ui_queue: queue.Queue, logger: logging.Logger):
+    def __init__(
+        self,
+        ui_queue: queue.Queue,
+        logger: logging.Logger,
+        is_tunnel_enabled_fn=None,
+    ):
         super().__init__(daemon=True, name="TrayIconThread")
         self.ui_queue = ui_queue
         self.logger = logger
+        self.is_tunnel_enabled_fn = is_tunnel_enabled_fn or (lambda: False)
         self.hwnd = None
         self.hicon = None
         self._ready = threading.Event()
@@ -328,6 +337,15 @@ class TrayIconThread(threading.Thread):
         win32gui.AppendMenu(
             menu, win32con.MF_STRING, CMD_OPEN_WEB, "Abrir Panel Web"
         )
+        win32gui.AppendMenu(
+            menu, win32con.MF_STRING, CMD_COPY_GLOBAL, "Copiar Link Global (HTTPS)"
+        )
+        tunnel_flag = win32con.MF_STRING | (
+            win32con.MF_CHECKED if self.is_tunnel_enabled_fn() else win32con.MF_UNCHECKED
+        )
+        win32gui.AppendMenu(
+            menu, tunnel_flag, CMD_TOGGLE_TUNNEL, "Acceso Global (Cloudflare)"
+        )
         win32gui.AppendMenu(menu, win32con.MF_SEPARATOR, 0, "")
         win32gui.AppendMenu(
             menu, win32con.MF_STRING, CMD_CHECK_UPDATES, "Buscar actualizaciones..."
@@ -358,6 +376,10 @@ class TrayIconThread(threading.Thread):
             self.ui_queue.put(("show_status", None))
         elif cmd_id == CMD_OPEN_WEB:
             self.ui_queue.put(("open_web", None))
+        elif cmd_id == CMD_COPY_GLOBAL:
+            self.ui_queue.put(("copy_global", None))
+        elif cmd_id == CMD_TOGGLE_TUNNEL:
+            self.ui_queue.put(("toggle_tunnel", None))
         elif cmd_id == CMD_CHECK_UPDATES:
             self.ui_queue.put(("manual_update_check", None))
         elif cmd_id == CMD_TOGGLE_STARTUP:
@@ -394,8 +416,22 @@ class JavierDesktopApp:
         self._update_dialog = None
         self._status_win = None
 
+        self.root = tk.Tk()
+        self.root.withdraw()
+        self._apply_window_icon(self.root)
+
         self.host, self.puerto = javier_server.obtener_host_puerto()
-        self.server = make_server(self.host, self.puerto, javier_server.app, threaded=True)
+        try:
+            self.server = make_server(self.host, self.puerto, javier_server.app, threaded=True)
+        except OSError as exc:
+            self.logger.error("Puerto %s ocupado al iniciar: %s", self.puerto, exc)
+            if not self.background:
+                messagebox.showerror(
+                    f"{APP_NAME} — Puerto ocupado",
+                    f"No se pudo iniciar el servidor porque el puerto {self.puerto} ya está siendo usado por otro proceso.\n\nCierra la otra instancia e inténtalo nuevamente.",
+                )
+            raise SystemExit(1)
+
         self.server_thread = threading.Thread(
             target=self.server.serve_forever,
             daemon=True,
@@ -411,15 +447,37 @@ class JavierDesktopApp:
             self.puerto,
         )
 
-        self.root = tk.Tk()
-        self.root.withdraw()
-        self._apply_window_icon(self.root)
+        self.tunnel = CloudflareTunnelManager(self.logger)
+        tunel_cfg = javier_server.obtener_config_tunel()
+        self._tunnel_var = tk.BooleanVar(value=tunel_cfg.get("activo", True))
 
-        self.tray = TrayIconThread(self.ui_queue, self.logger)
+        self.tray = TrayIconThread(
+            self.ui_queue,
+            self.logger,
+            is_tunnel_enabled_fn=lambda: bool(self._tunnel_var.get()),
+        )
         self.tray.start()
 
         self._startup_var = tk.BooleanVar(value=inicio_windows_activo())
+        if self._tunnel_var.get() and javier_server.sistema_configurado():
+            self._start_tunnel()
         self._setup_initial_ui_and_timers()
+
+    def _start_tunnel(self):
+        cfg = javier_server.obtener_config_tunel()
+        self.tunnel.start(
+            self.puerto,
+            token=cfg.get("token"),
+            custom_hostname=cfg.get("dominio_fijo"),
+        )
+
+    def _restart_tunnel(self):
+        cfg = javier_server.obtener_config_tunel()
+        self.tunnel.restart(
+            self.puerto,
+            token=cfg.get("token"),
+            custom_hostname=cfg.get("dominio_fijo"),
+        )
 
     def _apply_window_icon(self, win: tk.Misc):
         icon_path = get_icon_path()
@@ -486,6 +544,11 @@ class JavierDesktopApp:
                 pass
             self.show_status_window()
 
+        # Si el usuario acaba de completar /setup y el acceso global está activado, arranca el túnel
+        if self._tunnel_var.get() and javier_server.sistema_configurado():
+            if self.tunnel.get_state()["status"] == "stopped":
+                self._start_tunnel()
+
         while True:
             try:
                 action, payload = self.ui_queue.get_nowait()
@@ -496,6 +559,17 @@ class JavierDesktopApp:
                 self.show_status_window()
             elif action == "open_web":
                 webbrowser.open(f"http://127.0.0.1:{self.puerto}")
+            elif action == "copy_global":
+                st = self.tunnel.get_state()
+                url = st.get("public_url")
+                if url and url.startswith("http"):
+                    self.root.clipboard_clear()
+                    self.root.clipboard_append(url)
+                    self.tray.show_balloon(APP_NAME, f"Link global copiado:\n{url}")
+                else:
+                    self.tray.show_balloon(APP_NAME, f"Acceso global: {st.get('detail', 'No disponible')}")
+            elif action == "toggle_tunnel":
+                self._toggle_tunnel(not self._tunnel_var.get(), notify=True)
             elif action == "manual_update_check":
                 self._start_update_check(silent=False)
             elif action == "toggle_startup":
@@ -517,6 +591,25 @@ class JavierDesktopApp:
                 return
 
         self.root.after(300, self._poll_queue_and_signals)
+
+    def _toggle_tunnel(self, activar: bool, notify: bool = False):
+        self._tunnel_var.set(bool(activar))
+        javier_server.actualizar_config_tunel(bool(activar))
+        if activar:
+            if javier_server.sistema_configurado():
+                self._start_tunnel()
+                if notify:
+                    self.tray.show_balloon(APP_NAME, "Acceso global Cloudflare activado.")
+            else:
+                if notify:
+                    self.tray.show_balloon(
+                        APP_NAME,
+                        "Configura tu contraseña inicial para activar el link global.",
+                    )
+        else:
+            self.tunnel.stop()
+            if notify:
+                self.tray.show_balloon(APP_NAME, "Acceso global Cloudflare desactivado.")
 
     def _start_update_check(self, silent: bool):
         if self._update_check_running:
@@ -859,6 +952,109 @@ class JavierDesktopApp:
         ).pack(side="left", padx=(8, 6))
         copied_lbl.pack(side="left")
 
+        # Tarjeta de Acceso Global (Cloudflare Tunnel HTTPS)
+        global_card = tk.Frame(
+            container,
+            bg=self.CARD,
+            highlightbackground=self.BORDER,
+            highlightthickness=1,
+            padx=14,
+            pady=12,
+        )
+        global_card.pack(fill="x", pady=(0, 10))
+
+        global_status_lbl = tk.Label(
+            global_card,
+            text="●  ACCESO GLOBAL (FUERA DE RED LOCAL)",
+            bg=self.CARD,
+            fg=self.MUTED,
+            font=("Segoe UI", 9, "bold"),
+        )
+        global_status_lbl.pack(anchor="w", pady=(0, 6))
+
+        global_url_var = tk.StringVar(value="Iniciando...")
+        global_url_entry = tk.Entry(
+            global_card,
+            textvariable=global_url_var,
+            state="readonly",
+            readonlybackground=self.BG,
+            fg=self.ACCENT,
+            relief="flat",
+            font=("Consolas", 9),
+            width=46,
+        )
+        global_url_entry.pack(fill="x", ipady=4, pady=(0, 8))
+
+        global_btns = tk.Frame(global_card, bg=self.CARD)
+        global_btns.pack(fill="x")
+
+        global_copied_lbl = tk.Label(
+            global_btns, text="", bg=self.CARD, fg=self.GREEN, font=("Segoe UI", 8)
+        )
+
+        def copy_global_url():
+            url = self.tunnel.get_state().get("public_url")
+            if url and url.startswith("http"):
+                win.clipboard_clear()
+                win.clipboard_append(url)
+                global_copied_lbl.config(text="¡Copiado!")
+                win.after(1800, lambda: global_copied_lbl.config(text="") if win.winfo_exists() else None)
+
+        def open_global_url():
+            url = self.tunnel.get_state().get("public_url")
+            if url and url.startswith("http"):
+                webbrowser.open(url)
+
+        def regen_global_url():
+            if not javier_server.sistema_configurado():
+                return
+            self._tunnel_var.set(True)
+            javier_server.actualizar_config_tunel(True)
+            threading.Thread(target=self._restart_tunnel, daemon=True).start()
+
+        btn_copy_global = tk.Button(
+            global_btns,
+            text="Copiar Link Global",
+            command=copy_global_url,
+            bg=self.ACCENT,
+            fg="#0d1117",
+            font=("Segoe UI", 9, "bold"),
+            relief="flat",
+            padx=10,
+            pady=5,
+            cursor="hand2",
+        )
+        btn_copy_global.pack(side="left")
+
+        btn_open_global = tk.Button(
+            global_btns,
+            text="Abrir",
+            command=open_global_url,
+            bg="#21262d",
+            fg=self.TEXT,
+            font=("Segoe UI", 9),
+            relief="flat",
+            padx=10,
+            pady=5,
+            cursor="hand2",
+        )
+        btn_open_global.pack(side="left", padx=(6, 0))
+
+        btn_regen_global = tk.Button(
+            global_btns,
+            text="Nuevo Link",
+            command=regen_global_url,
+            bg="#21262d",
+            fg=self.TEXT,
+            font=("Segoe UI", 9),
+            relief="flat",
+            padx=10,
+            pady=5,
+            cursor="hand2",
+        )
+        btn_regen_global.pack(side="left", padx=(6, 6))
+        global_copied_lbl.pack(side="left")
+
         # Tarjeta dinámica de PIN inicial (solo si aún no está configurado)
         pin_card = tk.Frame(
             container,
@@ -906,18 +1102,62 @@ class JavierDesktopApp:
             cursor="hand2",
         ).pack(anchor="w")
 
-        def refresh_pin_card():
+        def refresh_pin_and_tunnel():
             if not win.winfo_exists():
                 return
+            configurado = javier_server.sistema_configurado()
             pin = javier_server.obtener_pin_setup()
-            if not javier_server.sistema_configurado() and pin:
+            if not configurado and pin:
                 pin_val_lbl.config(text=f"PIN: {pin}")
                 if not pin_card.winfo_ismapped():
                     pin_card.pack(fill="x", pady=(0, 10), before=opts_card)
             else:
                 if pin_card.winfo_ismapped():
                     pin_card.pack_forget()
-            win.after(1000, refresh_pin_card)
+
+            st = self.tunnel.get_state()
+            if not configurado:
+                global_status_lbl.config(
+                    text="⚠  ACCESO GLOBAL EN ESPERA", fg=self.WARN
+                )
+                global_url_var.set("Configura tu contraseña inicial primero para activar el link global")
+                btn_copy_global.config(state="disabled")
+                btn_open_global.config(state="disabled")
+                btn_regen_global.config(state="disabled")
+            elif st["status"] == "online" and st.get("public_url"):
+                global_status_lbl.config(
+                    text="●  ACCESO GLOBAL ACTIVO (HTTPS)", fg=self.GREEN
+                )
+                global_url_var.set(st["public_url"])
+                btn_copy_global.config(state="normal")
+                btn_open_global.config(state="normal" if str(st["public_url"]).startswith("http") else "disabled")
+                btn_regen_global.config(state="normal")
+            elif st["status"] in ("downloading", "connecting"):
+                global_status_lbl.config(
+                    text="⟳  CONECTANDO ACCESO GLOBAL...", fg=self.WARN
+                )
+                global_url_var.set(st.get("detail") or "Conectando...")
+                btn_copy_global.config(state="disabled")
+                btn_open_global.config(state="disabled")
+                btn_regen_global.config(state="disabled")
+            elif st["status"] == "error":
+                global_status_lbl.config(
+                    text="✕  ERROR EN TÚNEL GLOBAL", fg=self.RED
+                )
+                global_url_var.set(st.get("detail") or "Error de conexión")
+                btn_copy_global.config(state="disabled")
+                btn_open_global.config(state="disabled")
+                btn_regen_global.config(state="normal")
+            else:
+                global_status_lbl.config(
+                    text="○  ACCESO GLOBAL DESACTIVADO", fg=self.MUTED
+                )
+                global_url_var.set("Activa la casilla inferior para generar un link público HTTPS")
+                btn_copy_global.config(state="disabled")
+                btn_open_global.config(state="disabled")
+                btn_regen_global.config(state="disabled")
+
+            win.after(1000, refresh_pin_and_tunnel)
 
         # Tarjeta de opciones
         opts_card = tk.Frame(
@@ -948,6 +1188,20 @@ class JavierDesktopApp:
             font=("Segoe UI", 9),
             cursor="hand2",
         ).pack(anchor="w")
+
+        tk.Checkbutton(
+            opts_card,
+            text="Activar Acceso Global (Cloudflare HTTPS fuera de la red local)",
+            variable=self._tunnel_var,
+            command=lambda: self._toggle_tunnel(self._tunnel_var.get(), notify=False),
+            bg=self.CARD,
+            fg=self.TEXT,
+            selectcolor=self.BG,
+            activebackground=self.CARD,
+            activeforeground=self.TEXT,
+            font=("Segoe UI", 9),
+            cursor="hand2",
+        ).pack(anchor="w", pady=(4, 0))
 
         footer = tk.Frame(container, bg=self.BG)
         footer.pack(fill="x")
@@ -988,7 +1242,7 @@ class JavierDesktopApp:
             cursor="hand2",
         ).pack(side="right")
 
-        refresh_pin_card()
+        refresh_pin_and_tunnel()
         win.protocol("WM_DELETE_WINDOW", win.destroy)
         win.update_idletasks()
         w, h = win.winfo_width(), win.winfo_height()
@@ -1001,6 +1255,10 @@ class JavierDesktopApp:
             return
         self._shutting_down = True
         self.logger.info("Deteniendo %s...", APP_NAME)
+        try:
+            self.tunnel.stop()
+        except Exception:
+            pass
         try:
             self.tray.stop()
         except Exception:

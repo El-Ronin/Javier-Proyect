@@ -30,6 +30,7 @@ HIDDEN_IMPORTS = [
     "plugins.system",
     "plugins.media",
     "plugins.telemetry",
+    "plugins.tunnel",
 ]
 
 

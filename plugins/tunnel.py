@@ -1,0 +1,339 @@
+import logging
+import os
+import re
+import shutil
+import subprocess
+import threading
+import time
+import urllib.request
+
+import psutil
+
+from runtime_paths import get_bin_dir, get_cloudflared_path
+from version import APP_VERSION
+
+CLOUDFLARED_DOWNLOAD_URL = (
+    "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe"
+)
+TRYCLOUDFLARE_REGEX = re.compile(r"https://([a-zA-Z0-9-]+)\.trycloudflare\.com")
+MIN_BINARY_BYTES = 5 * 1024 * 1024
+
+
+def extract_tunnel_url(line: str) -> str | None:
+    if not line:
+        return None
+    for m in TRYCLOUDFLARE_REGEX.finditer(line):
+        sub = m.group(1)
+        if sub.lower() == "api":
+            continue
+        return m.group(0)
+    return None
+
+
+class CloudflareTunnelManager:
+    def __init__(self, logger: logging.Logger | None = None):
+        self.logger = logger or logging.getLogger("javier.tunnel")
+        self._lock = threading.Lock()
+        self._enabled = False
+        self._status = "stopped"
+        self._public_url: str | None = None
+        self._detail = "Desactivado"
+        self._download_pct = 0
+        self._proc: subprocess.Popen | None = None
+        self._thread: threading.Thread | None = None
+        self._local_port = 5001
+        self._token: str | None = None
+        self._custom_hostname: str | None = None
+
+    def get_state(self) -> dict:
+        with self._lock:
+            return {
+                "status": self._status,
+                "public_url": self._public_url,
+                "detail": self._detail,
+                "download_pct": self._download_pct,
+                "enabled": self._enabled,
+            }
+
+    def _set_state(
+        self,
+        *,
+        status: str | None = None,
+        public_url: str | None = ...,
+        detail: str | None = None,
+        download_pct: int | None = None,
+    ):
+        with self._lock:
+            if status is not None:
+                self._status = status
+            if public_url is not ...:
+                self._public_url = public_url
+            if detail is not None:
+                self._detail = detail
+            if download_pct is not None:
+                self._download_pct = download_pct
+
+    def ensure_binary(self, progress_cb=None) -> str:
+        local_bin = get_cloudflared_path()
+        if os.path.isfile(local_bin) and os.path.getsize(local_bin) > MIN_BINARY_BYTES:
+            return local_bin
+
+        system_bin = shutil.which("cloudflared")
+        if system_bin and os.path.isfile(system_bin):
+            return system_bin
+
+        os.makedirs(get_bin_dir(), exist_ok=True)
+        part_path = local_bin + ".part"
+        if os.path.exists(part_path):
+            try:
+                os.remove(part_path)
+            except OSError:
+                pass
+
+        self._set_state(
+            status="downloading",
+            public_url=None,
+            detail="Descargando motor Cloudflare Tunnel...",
+            download_pct=0,
+        )
+        self.logger.info("Descargando cloudflared desde %s", CLOUDFLARED_DOWNLOAD_URL)
+
+        req = urllib.request.Request(
+            CLOUDFLARED_DOWNLOAD_URL,
+            headers={"User-Agent": f"JAVIER-Tunnel/{APP_VERSION}"},
+        )
+        downloaded = 0
+        with urllib.request.urlopen(req, timeout=90) as resp:
+            total = int(resp.headers.get("Content-Length") or 0)
+            with open(part_path, "wb") as out:
+                while True:
+                    chunk = resp.read(65536)
+                    if not chunk:
+                        break
+                    out.write(chunk)
+                    downloaded += len(chunk)
+                    if total > 0:
+                        pct = min(100, int(downloaded * 100 / total))
+                        self._set_state(
+                            detail=f"Descargando Cloudflare Tunnel... {pct}%",
+                            download_pct=pct,
+                        )
+                        if progress_cb:
+                            progress_cb(pct)
+
+        if downloaded <= MIN_BINARY_BYTES:
+            try:
+                os.remove(part_path)
+            except OSError:
+                pass
+            raise IOError("El binario descargado de cloudflared es demasiado pequeño o incompleto.")
+
+        with open(part_path, "rb") as check_f:
+            magic = check_f.read(2)
+        if magic != b"MZ":
+            try:
+                os.remove(part_path)
+            except OSError:
+                pass
+            raise ValueError("El archivo descargado de cloudflared no es un ejecutable válido (MZ).")
+
+        os.replace(part_path, local_bin)
+        self.logger.info("cloudflared descargado en %s", local_bin)
+        return local_bin
+
+    def _kill_orphan_cloudflared(self, target_bin: str):
+        norm_target = os.path.normcase(os.path.abspath(target_bin))
+        for proc in psutil.process_iter(["pid", "exe"]):
+            try:
+                exe = proc.info.get("exe")
+                if exe and os.path.normcase(os.path.abspath(exe)) == norm_target:
+                    proc.terminate()
+                    try:
+                        proc.wait(timeout=2)
+                    except psutil.TimeoutExpired:
+                        proc.kill()
+            except (psutil.NoSuchProcess, psutil.AccessDenied, OSError):
+                continue
+
+    def _terminate_proc(self):
+        with self._lock:
+            proc = self._proc
+            self._proc = None
+        if proc and proc.poll() is None:
+            try:
+                proc.terminate()
+                proc.wait(timeout=3)
+            except Exception:
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+
+    def start(
+        self,
+        local_port: int,
+        token: str | None = None,
+        custom_hostname: str | None = None,
+    ):
+        with self._lock:
+            self._local_port = int(local_port)
+            self._token = (token or "").strip() or None
+            self._custom_hostname = (custom_hostname or "").strip() or None
+            if self._enabled and self._thread and self._thread.is_alive():
+                return
+            self._enabled = True
+            self._status = "connecting"
+            self._public_url = None
+            self._detail = "Iniciando acceso global..."
+            self._thread = threading.Thread(
+                target=self._run_supervisor,
+                daemon=True,
+                name="CloudflareTunnelThread",
+            )
+            self._thread.start()
+
+    def stop(self):
+        with self._lock:
+            self._enabled = False
+        self._terminate_proc()
+        self._set_state(
+            status="stopped",
+            public_url=None,
+            detail="Desactivado",
+            download_pct=0,
+        )
+
+    def restart(
+        self,
+        local_port: int,
+        token: str | None = None,
+        custom_hostname: str | None = None,
+    ):
+        self.stop()
+        time.sleep(0.3)
+        self.start(local_port, token=token, custom_hostname=custom_hostname)
+
+    def _run_supervisor(self):
+        try:
+            exe = self.ensure_binary()
+        except Exception as exc:
+            self.logger.exception("No se pudo preparar cloudflared: %s", exc)
+            self._set_state(
+                status="error",
+                public_url=None,
+                detail=f"Error descargando túnel: {exc}",
+            )
+            with self._lock:
+                self._enabled = False
+            return
+
+        flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+
+        while True:
+            with self._lock:
+                if not self._enabled:
+                    break
+                port = self._local_port
+                token = self._token
+                custom_host = self._custom_hostname
+
+            self._kill_orphan_cloudflared(exe)
+
+            if token:
+                cmd = [
+                    exe,
+                    "tunnel",
+                    "--no-autoupdate",
+                    "--protocol",
+                    "http2",
+                    "run",
+                    "--token",
+                    token,
+                ]
+            else:
+                cmd = [
+                    exe,
+                    "tunnel",
+                    "--url",
+                    f"http://127.0.0.1:{port}",
+                    "--no-autoupdate",
+                    "--protocol",
+                    "http2",
+                ]
+
+            self._set_state(
+                status="connecting",
+                public_url=None,
+                detail="Conectando túnel HTTPS global...",
+            )
+
+            try:
+                proc = subprocess.Popen(
+                    cmd,
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    creationflags=flags,
+                )
+            except Exception as exc:
+                self.logger.exception("Error iniciando cloudflared: %s", exc)
+                self._set_state(status="error", detail=f"Error al iniciar túnel: {exc}")
+                time.sleep(5)
+                continue
+
+            with self._lock:
+                self._proc = proc
+
+            try:
+                if proc.stdout:
+                    for raw_line in iter(proc.stdout.readline, ""):
+                        with self._lock:
+                            still_enabled = self._enabled
+                        if not still_enabled:
+                            break
+                        line = raw_line.strip()
+                        if not line:
+                            continue
+                        if token:
+                            if "registered tunnel connection" in line.lower():
+                                url_val = custom_host
+                                if url_val and not url_val.startswith("http"):
+                                    url_val = f"https://{url_val}"
+                                self._set_state(
+                                    status="online",
+                                    public_url=url_val or "Túnel nombrado activo",
+                                    detail="Túnel HTTPS activo",
+                                )
+                                self.logger.info("Túnel Cloudflare con token conectado (%s)", url_val)
+                        else:
+                            found = extract_tunnel_url(line)
+                            if found:
+                                self._set_state(
+                                    status="online",
+                                    public_url=found,
+                                    detail="Túnel HTTPS activo",
+                                )
+                                self.logger.info("Acceso global Cloudflare HTTPS activo: %s", found)
+            except Exception as exc:
+                self.logger.warning("Lectura de salida de cloudflared interrumpida: %s", exc)
+            finally:
+                try:
+                    if proc.stdout:
+                        proc.stdout.close()
+                except Exception:
+                    pass
+                self._terminate_proc()
+
+            with self._lock:
+                if not self._enabled:
+                    break
+
+            self._set_state(
+                status="connecting",
+                public_url=None,
+                detail="Reconectando túnel...",
+            )
+            time.sleep(4.0)

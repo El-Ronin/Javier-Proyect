@@ -1,6 +1,8 @@
 import json
 import os
 import secrets
+import threading
+import time
 from functools import wraps
 from flask import Flask, jsonify, request, render_template, redirect, url_for, session
 from werkzeug.security import generate_password_hash, check_password_hash
@@ -95,6 +97,45 @@ def obtener_host_puerto():
     puerto = int(servidor_cfg.get("puerto", 5001))
     return host, puerto
 
+def obtener_config_tunel():
+    tunel_cfg = config.get("tunel")
+    if not isinstance(tunel_cfg, dict):
+        return {"activo": True, "token": "", "dominio_fijo": ""}
+    return {
+        "activo": bool(tunel_cfg.get("activo", True)),
+        "token": str(tunel_cfg.get("token", "") or ""),
+        "dominio_fijo": str(tunel_cfg.get("dominio_fijo", "") or ""),
+    }
+
+def actualizar_config_tunel(activo):
+    global config
+    if not isinstance(config.get("tunel"), dict):
+        config["tunel"] = {"activo": True, "token": "", "dominio_fijo": ""}
+    config["tunel"]["activo"] = bool(activo)
+    guardar_configuracion(config)
+
+_login_fallos = {}
+_login_lock = threading.Lock()
+_LOGIN_MAX_INTENTOS = 5
+_LOGIN_VENTANA_SEG = 300
+
+def obtener_ip_cliente():
+    remote = request.environ.get("REMOTE_ADDR", "")
+    if remote in ("127.0.0.1", "::1"):
+        cf_ip = request.headers.get("Cf-Connecting-Ip")
+        if cf_ip:
+            return cf_ip.strip()
+        xff = request.headers.get("X-Forwarded-For", "")
+        if xff:
+            return xff.split(",")[0].strip()
+    return remote or "unknown"
+
+def es_peticion_tunel():
+    remote = request.environ.get("REMOTE_ADDR", "")
+    if remote not in ("127.0.0.1", "::1"):
+        return False
+    return bool(request.headers.get("Cf-Connecting-Ip") or request.headers.get("X-Forwarded-For"))
+
 def requerir_login(f):
     @wraps(f)
     def decorada(*args, **kwargs):
@@ -117,6 +158,11 @@ def requerir_login(f):
 @app.route('/setup', methods=['GET', 'POST'])
 def setup():
     global PIN_SETUP_TEMPORAL, config
+    if es_peticion_tunel():
+        return (
+            "Por seguridad, la configuración inicial (/setup) solo puede realizarse desde tu PC o red local.",
+            403,
+        )
     if sistema_configurado():
         return redirect(url_for('login'))
 
@@ -160,13 +206,37 @@ def login():
 
     error = None
     if request.method == 'POST':
+        ip_cliente = obtener_ip_cliente()
+        ahora = time.monotonic()
+
+        with _login_lock:
+            intentos = [
+                t for t in _login_fallos.get(ip_cliente, [])
+                if ahora - t < _LOGIN_VENTANA_SEG
+            ]
+            _login_fallos[ip_cliente] = intentos
+            bloqueado = len(intentos) >= _LOGIN_MAX_INTENTOS
+
+        if bloqueado:
+            return (
+                render_template(
+                    "login.html",
+                    error="Demasiados intentos fallidos. Espera 5 minutos.",
+                ),
+                429,
+            )
+
         hash_guardado = config.get("seguridad", {}).get("token_hash", "")
         clave_ingresada = request.form.get("password", "").strip()
 
         if hash_guardado and check_password_hash(hash_guardado, clave_ingresada):
+            with _login_lock:
+                _login_fallos.pop(ip_cliente, None)
             session["autenticado"] = True
             return redirect(url_for('panel_control'))
         else:
+            with _login_lock:
+                _login_fallos.setdefault(ip_cliente, []).append(ahora)
             error = "Contraseña no válida."
 
     return render_template("login.html", error=error)

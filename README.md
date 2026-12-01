@@ -15,8 +15,10 @@ Puedes usar **J.A.V.I.E.R.** sin necesidad de instalar Python mediante cualquier
 
 > **Nota sobre Windows SmartScreen:** Al ser un proyecto de código abierto sin certificado comercial de pago, la primera vez que abras un `.exe` descargado, Windows puede mostrar una advertencia. Haz clic en **"Más información"** → **"Ejecutar de todas formas"**.
 
-### Bandeja del Sistema, PIN Inicial y Auto-Actualización
-- **Icono en la bandeja del sistema (junto al reloj):** Permite abrir el panel web, consultar las URLs local y LAN para conectar tu móvil, activar o desactivar el inicio con Windows, revisar logs y buscar actualizaciones.
+### Bandeja del Sistema, Acceso Global, PIN Inicial y Auto-Actualización
+- **Acceso Global fuera de la red local (Cloudflare HTTPS):** Al configurar tu contraseña inicial, J.A.V.I.E.R. descarga automáticamente el motor oficial de Cloudflare Tunnel (`cloudflared`) y crea un túnel HTTPS cifrado sin necesidad de abrir puertos en el router ni lidiar con CGNAT. Desde la ventana de estado o el icono de la bandeja puedes copiar, abrir o regenerar tu link público (`https://*.trycloudflare.com`).
+- **Seguridad para exposición en Internet:** El asistente inicial `/setup` bloquea peticiones externas provenientes del túnel (`403`) para que solo se configure localmente, y el formulario `/login` incluye bloqueo temporal por fuerza bruta (máximo 5 intentos fallidos por IP cada 5 minutos).
+- **Icono en la bandeja del sistema (junto al reloj):** Permite abrir el panel web, copiar la URL global HTTPS o LAN para conectar tu móvil, activar o desactivar el acceso global y el inicio con Windows, revisar logs y buscar actualizaciones.
 - **PIN de configuración inicial:** En el primer arranque sin contraseña configurada, se abre automáticamente la ventana de estado mostrando tu PIN temporal y el acceso directo a `/setup`.
 - **Actualizaciones automáticas con confirmación:** Tanto la edición instalada como la portable comprueban automáticamente si existe una versión más nueva en [GitHub Releases](https://github.com/El-Ronin/Javier-Proyect/releases/latest). Si hay una actualización disponible, te notifican y preguntan si deseas descargarla y aplicarla al instante sin perder tu configuración.
 
@@ -25,7 +27,8 @@ Puedes usar **J.A.V.I.E.R.** sin necesidad de instalar Python mediante cualquier
 - Módulo multimedia nativo para control de volumen y reproducción mediante llamadas directas a la API de Windows.
 - Gestión de energía y seguridad del SO (apagar, reiniciar, suspender, bloqueo de sesión).
 - Dashboard web modular y categorizado para control desde dispositivos móviles.
-- Autenticación mediante sesiones y endpoints protegidos.
+- Autenticación mediante sesiones, protección contra fuerza bruta en login y endpoints protegidos.
+- Acceso remoto global mediante túnel HTTPS integrado de Cloudflare (`plugins/tunnel.py`), sin apertura de puertos.
 - Ejecución silenciosa en segundo plano con inicio automático en Windows y auto-recarga resiliente durante el desarrollo.
 - Empaquetado autónomo (`.exe` instalador y portable), interfaz en bandeja del sistema y auto-actualizador conectado a GitHub Releases.
 
@@ -57,6 +60,11 @@ Puedes abrir `javier.bat` con doble clic para usar el menú interactivo o ejecut
 ```
 
 ## Changelog
+
+### v0.8.0
+- **Acceso Global HTTPS Integrado (`plugins/tunnel.py`)**: Nuevo gestor de Cloudflare Tunnel que descarga automáticamente `cloudflared` en `DATA_DIR/bin/` al primer uso, expone el servidor de forma segura mediante HTTPS (`https://*.trycloudflare.com`) sin abrir puertos ni depender de IP pública, y se reconecta automáticamente ante caídas de red (con soporte opcional de token/dominio fijo en `config["tunel"]`).
+- **Controles de Acceso Global en UI y Bandeja (`desktop_app.py`)**: Tarjeta en vivo en la ventana de estado para ver, copiar, abrir o regenerar el link global y activar/desactivar el túnel desde la ventana o el menú de la bandeja del sistema; incluye detección amigable si el puerto local ya está en uso.
+- **Endurecimiento de Seguridad para Internet (`main.py`)**: Bloqueo remoto (`403`) del asistente `/setup` cuando se accede a través del túnel y límite anti fuerza bruta en `POST /login` (máximo 5 intentos fallidos cada 5 minutos por IP real, respetando `Cf-Connecting-Ip` únicamente desde loopback local).
 
 ### v0.7.0
 - **Ediciones Instalable y Portable (`.exe`)**: Empaquetado autónomo sin necesidad de Python mediante PyInstaller e Inno Setup 6 (`JAVIER-Setup.exe` con instalación sin permisos de administrador y `JAVIER-Portable.exe` en un solo archivo).
