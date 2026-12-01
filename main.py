@@ -10,8 +10,11 @@ from plugins.system import apagar_equipo, reiniciar_equipo, suspender_equipo, bl
 from plugins.media import ajustar_volumen, alternar_reproduccion, cambiar_pista
 from plugins.telemetry import obtener_estado_sistema
 
-RUTA_CONFIG = os.path.join("config", "settings.json")
-RUTA_EJEMPLO = os.path.join("config", "settings.example.json")
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+RUTA_CONFIG = os.path.join(BASE_DIR, "config", "settings.json")
+RUTA_EJEMPLO = os.path.join(BASE_DIR, "config", "settings.example.json")
+
+_config_mtime = None
 
 def cargar_configuracion():
     ruta_final = RUTA_CONFIG if os.path.exists(RUTA_CONFIG) else RUTA_EJEMPLO
@@ -21,11 +24,17 @@ def cargar_configuracion():
         return json.load(archivo)
 
 def guardar_configuracion(datos):
-    os.makedirs("config", exist_ok=True)
+    global _config_mtime
+    os.makedirs(os.path.dirname(RUTA_CONFIG), exist_ok=True)
     with open(RUTA_CONFIG, "w", encoding="utf-8") as archivo:
         json.dump(datos, archivo, indent=4)
+    if os.path.exists(RUTA_CONFIG):
+        _config_mtime = os.path.getmtime(RUTA_CONFIG)
 
 config = cargar_configuracion()
+_ruta_inicial = RUTA_CONFIG if os.path.exists(RUTA_CONFIG) else RUTA_EJEMPLO
+if os.path.exists(_ruta_inicial):
+    _config_mtime = os.path.getmtime(_ruta_inicial)
 
 # Si no hay token configurado, creamos un PIN de verificación temporal en consola
 PIN_SETUP_TEMPORAL = None
@@ -36,7 +45,7 @@ if not config.get("seguridad", {}).get("token_hash"):
     print(" Ingresa este PIN en la web para definir tu contraseña.")
     print("=" * 50 + "\n")
 
-app = Flask(__name__)
+app = Flask(__name__, root_path=BASE_DIR)
 
 # Asegura que siempre exista una secret_key válida en memoria
 clave_secreta = config.get("seguridad", {}).get("secret_key")
@@ -44,8 +53,30 @@ app.secret_key = clave_secreta if clave_secreta else secrets.token_hex(32)
 
 app.config.update(
     SESSION_COOKIE_HTTPONLY=True,
-    SESSION_COOKIE_SAMESITE="Lax"
+    SESSION_COOKIE_SAMESITE="Lax",
+    TEMPLATES_AUTO_RELOAD=True,
+    SEND_FILE_MAX_AGE_DEFAULT=0
 )
+
+@app.before_request
+def sincronizar_configuracion():
+    global config, _config_mtime
+    ruta_activa = RUTA_CONFIG if os.path.exists(RUTA_CONFIG) else RUTA_EJEMPLO
+    if not os.path.exists(ruta_activa):
+        return
+    try:
+        mtime_actual = os.path.getmtime(ruta_activa)
+        if _config_mtime is None or mtime_actual != _config_mtime:
+            nuevos_datos = cargar_configuracion()
+            if nuevos_datos:
+                config = nuevos_datos
+                nueva_secret = config.get("seguridad", {}).get("secret_key")
+                if nueva_secret:
+                    app.secret_key = nueva_secret
+            _config_mtime = mtime_actual
+    except (OSError, json.JSONDecodeError):
+        # Conserva la última configuración válida si el JSON se está editando
+        pass
 
 def sistema_configurado():
     return bool(config.get("seguridad", {}).get("token_hash"))
@@ -202,4 +233,7 @@ def ruta_matar_proceso(nombre):
     return jsonify({"status": "ok" if exito else "error", "detalle": mensaje}), codigo_http
 
 if __name__ == '__main__':
-    app.run(host="0.0.0.0", port=5001, debug=False)
+    servidor_cfg = config.get("servidor", {})
+    host = servidor_cfg.get("host", "0.0.0.0")
+    puerto = int(servidor_cfg.get("puerto", 5001))
+    app.run(host=host, port=puerto, debug=False, threaded=True)

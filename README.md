@@ -9,14 +9,34 @@ Servidor local para automatización de tareas, control multimedia y gestión rem
 - Gestión de energía y seguridad del SO (apagar, reiniciar, suspender, bloqueo de sesión).
 - Dashboard web modular y categorizado para control desde dispositivos móviles.
 - Autenticación mediante sesiones y endpoints protegidos.
+- Ejecución silenciosa en segundo plano con inicio automático en Windows y auto-recarga resiliente durante el desarrollo.
 
 ## Tecnologías
 - Python 3
 - Flask
-- Windows Win32 API (`ctypes`)
+- Windows Win32 API (`ctypes` / `pywin32`)
 - HTML5 / CSS3
 
+## Control del Servicio (`javier.bat`)
+Puedes abrir `javier.bat` con doble clic para usar el menú interactivo o ejecutarlo por consola:
+```powershell
+.\javier.bat start              # Inicia el supervisor en segundo plano
+.\javier.bat status             # Muestra estado, PIDs y URLs de acceso local/LAN
+.\javier.bat restart            # Reinicia el servidor manualmente
+.\javier.bat stop               # Detiene el supervisor y el servidor
+.\javier.bat logs               # Muestra las últimas líneas de logs/javier.log
+.\javier.bat install-startup    # Activa el inicio automático con Windows
+.\javier.bat uninstall-startup  # Desactiva el inicio automático con Windows
+```
+
 ## Changelog
+
+### v0.6.0
+- Supervisor en Segundo Plano: Nuevo módulo `service.py` para ejecución invisible (`pythonw`), control de instancia única por mutex de Windows, recuperación ante fallos y logs rotativos en `logs/javier.log`.
+- Auto-Recarga Resiliente en Vivo: Vigilancia automática de archivos `.py` con validación previa de sintaxis (`ast.parse`) que conserva activa la versión funcional si se guarda código con errores mientras se desarrolla.
+- Sincronización Dinámica sin Corte: Recarga en caliente de `config/settings.json`, plantillas HTML y archivos estáticos en `main.py`, junto con rutas absolutas desacopladas del directorio de arranque.
+- Auto-Inicio en Windows y Gestor Rápido: Registro automático en el inicio de sesión de Windows (`Startup\JAVIER.lnk`) y herramienta `javier.bat` con menú interactivo y comandos CLI.
+- Arranque Temprano Seguro en Telemetría: Inicialización diferida de `wmi` en `plugins/telemetry.py` para evitar errores cuando los servicios de Windows aún están cargando al encender el PC.
 
 ### v0.5.0
 - Gestor de Procesos en Tiempo Real: Nuevo módulo `plugins/processes.py` para monitoreo y administración activa de aplicaciones del sistema.

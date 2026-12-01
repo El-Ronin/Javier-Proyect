@@ -1,8 +1,6 @@
-import psutil
-import GPUtil
-import wmi
 import os
 import psutil
+import GPUtil
 
 _wmi_handle = None
 
@@ -14,6 +12,7 @@ def _obtener_temp_cpu():
     global _wmi_handle
     if _wmi_handle is None:
         try:
+            import wmi
             _wmi_handle = wmi.WMI(namespace="root\\wmi")
         except Exception:
             _wmi_handle = False
