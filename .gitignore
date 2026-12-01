@@ -12,3 +12,9 @@ config/settings.json
 
 # Logs y estado de ejecución en segundo plano
 logs/
+
+# Empaquetado y artefactos de compilación
+build/
+dist/
+*.spec
+installed.mode

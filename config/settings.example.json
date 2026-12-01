@@ -1,0 +1,21 @@
+{
+    "seguridad": {},
+    "servidor": {
+        "host": "0.0.0.0",
+        "puerto": 5001
+    },
+    "acciones": {
+        "administrador_tareas": {
+            "comando": "taskmgr",
+            "etiqueta": "Administrador de Tareas"
+        },
+        "calculadora": {
+            "comando": "calc",
+            "etiqueta": "Calculadora"
+        },
+        "explorador": {
+            "comando": "explorer",
+            "etiqueta": "Explorador de Archivos"
+        }
+    }
+}

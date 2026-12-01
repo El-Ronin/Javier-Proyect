@@ -9,10 +9,11 @@ from plugins.launcher import ejecutar_comando
 from plugins.system import apagar_equipo, reiniciar_equipo, suspender_equipo, bloquear_sesion, mostrar_escritorio
 from plugins.media import ajustar_volumen, alternar_reproduccion, cambiar_pista
 from plugins.telemetry import obtener_estado_sistema
+from runtime_paths import get_bundle_dir, get_config_file, get_example_config_file
 
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-RUTA_CONFIG = os.path.join(BASE_DIR, "config", "settings.json")
-RUTA_EJEMPLO = os.path.join(BASE_DIR, "config", "settings.example.json")
+BUNDLE_DIR = get_bundle_dir()
+RUTA_CONFIG = get_config_file()
+RUTA_EJEMPLO = get_example_config_file()
 
 _config_mtime = None
 
@@ -45,7 +46,11 @@ if not config.get("seguridad", {}).get("token_hash"):
     print(" Ingresa este PIN en la web para definir tu contraseña.")
     print("=" * 50 + "\n")
 
-app = Flask(__name__, root_path=BASE_DIR)
+app = Flask(
+    __name__,
+    template_folder=os.path.join(BUNDLE_DIR, "templates"),
+    static_folder=os.path.join(BUNDLE_DIR, "static"),
+)
 
 # Asegura que siempre exista una secret_key válida en memoria
 clave_secreta = config.get("seguridad", {}).get("secret_key")
@@ -80,6 +85,15 @@ def sincronizar_configuracion():
 
 def sistema_configurado():
     return bool(config.get("seguridad", {}).get("token_hash"))
+
+def obtener_pin_setup():
+    return PIN_SETUP_TEMPORAL
+
+def obtener_host_puerto():
+    servidor_cfg = config.get("servidor", {})
+    host = servidor_cfg.get("host", "0.0.0.0")
+    puerto = int(servidor_cfg.get("puerto", 5001))
+    return host, puerto
 
 def requerir_login(f):
     @wraps(f)
@@ -233,7 +247,5 @@ def ruta_matar_proceso(nombre):
     return jsonify({"status": "ok" if exito else "error", "detalle": mensaje}), codigo_http
 
 if __name__ == '__main__':
-    servidor_cfg = config.get("servidor", {})
-    host = servidor_cfg.get("host", "0.0.0.0")
-    puerto = int(servidor_cfg.get("puerto", 5001))
+    host, puerto = obtener_host_puerto()
     app.run(host=host, port=puerto, debug=False, threaded=True)

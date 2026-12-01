@@ -9,7 +9,15 @@ def ejecutar_comando(comando):
     try:
         # Usa 'start' a través de la shell de Windows para resolver protocolos,
         # alias del sistema y programas registrados automáticamente.
-        subprocess.Popen(f'start "" {comando}', shell=True)
+        flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+        subprocess.Popen(
+            f'start "" {comando}',
+            shell=True,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=flags,
+        )
         return True, f"Ejecutado correctamente: {comando}"
     except Exception as e:
         return False, str(e)

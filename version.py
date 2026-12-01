@@ -1,0 +1,7 @@
+APP_NAME = "J.A.V.I.E.R."
+APP_VERSION = "0.7.0"
+GITHUB_REPO = "El-Ronin/Javier-Proyect"
+GITHUB_API_LATEST = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
+GITHUB_RELEASES_URL = f"https://github.com/{GITHUB_REPO}/releases/latest"
+ASSET_INSTALLER_NAME = "JAVIER-Setup.exe"
+ASSET_PORTABLE_NAME = "JAVIER-Portable.exe"

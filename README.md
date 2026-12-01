@@ -3,6 +3,23 @@
 
 Servidor local para automatización de tareas, control multimedia y gestión remota del sistema operativo Windows mediante peticiones HTTP.
 
+## Descarga e Instalación (Windows)
+
+Puedes usar **J.A.V.I.E.R.** sin necesidad de instalar Python mediante cualquiera de los dos ejecutables oficiales (los enlaces siempre apuntan a la última versión publicada):
+
+| Edición | Descarga Directa | Ideal para... | Dónde guarda su configuración |
+| :--- | :--- | :--- | :--- |
+| **Instalador de Windows** | [**Descargar `JAVIER-Setup.exe`**](https://github.com/El-Ronin/Javier-Proyect/releases/latest/download/JAVIER-Setup.exe) | Instalación integrada en Windows, desinstalador oficial y opción de arranque automático. | `%APPDATA%\JAVIER\` (conserva tu contraseña y botones al actualizar) |
+| **Versión Portable** | [**Descargar `JAVIER-Portable.exe`**](https://github.com/El-Ronin/Javier-Proyect/releases/latest/download/JAVIER-Portable.exe) | Ejecutar directo desde cualquier carpeta o USB sin instalar nada en el sistema. | Junto al `.exe` (`config/` y `logs/`) |
+| **Código Fuente (Desarrollo)** | `git clone https://github.com/El-Ronin/Javier-Proyect.git` | Desarrollar y probar cambios en vivo mediante `javier.bat` / `service.py`. | Carpeta del repositorio |
+
+> **Nota sobre Windows SmartScreen:** Al ser un proyecto de código abierto sin certificado comercial de pago, la primera vez que abras un `.exe` descargado, Windows puede mostrar una advertencia. Haz clic en **"Más información"** → **"Ejecutar de todas formas"**.
+
+### Bandeja del Sistema, PIN Inicial y Auto-Actualización
+- **Icono en la bandeja del sistema (junto al reloj):** Permite abrir el panel web, consultar las URLs local y LAN para conectar tu móvil, activar o desactivar el inicio con Windows, revisar logs y buscar actualizaciones.
+- **PIN de configuración inicial:** En el primer arranque sin contraseña configurada, se abre automáticamente la ventana de estado mostrando tu PIN temporal y el acceso directo a `/setup`.
+- **Actualizaciones automáticas con confirmación:** Tanto la edición instalada como la portable comprueban automáticamente si existe una versión más nueva en [GitHub Releases](https://github.com/El-Ronin/Javier-Proyect/releases/latest). Si hay una actualización disponible, te notifican y preguntan si deseas descargarla y aplicarla al instante sin perder tu configuración.
+
 ## Características
 - Ejecución desacoplada de comandos, protocolos y herramientas de sistema sin dependencias de rutas fijas.
 - Módulo multimedia nativo para control de volumen y reproducción mediante llamadas directas a la API de Windows.
@@ -10,14 +27,24 @@ Servidor local para automatización de tareas, control multimedia y gestión rem
 - Dashboard web modular y categorizado para control desde dispositivos móviles.
 - Autenticación mediante sesiones y endpoints protegidos.
 - Ejecución silenciosa en segundo plano con inicio automático en Windows y auto-recarga resiliente durante el desarrollo.
+- Empaquetado autónomo (`.exe` instalador y portable), interfaz en bandeja del sistema y auto-actualizador conectado a GitHub Releases.
 
 ## Tecnologías
 - Python 3
-- Flask
-- Windows Win32 API (`ctypes` / `pywin32`)
+- Flask / Werkzeug
+- Windows Win32 API (`ctypes` / `pywin32`) & Tkinter
+- PyInstaller / Inno Setup 6
 - HTML5 / CSS3
 
-## Control del Servicio (`javier.bat`)
+## Empaquetado y Publicación de Releases
+- **Compilación local** (requiere `pyinstaller` en el entorno virtual e Inno Setup 6):
+  ```powershell
+  .\build_release.ps1
+  ```
+  Genera `dist\release\JAVIER-Setup.exe`, `dist\release\JAVIER-Portable.exe` y `dist\release\SHA256SUMS.txt`.
+- **Publicación automática en GitHub:** Al subir un tag con formato `v*` (por ejemplo `git tag v0.7.0 && git push --tags`), el workflow `.github/workflows/release.yml` compila ambas ediciones en Windows y publica el Release con los enlaces listos para descargar.
+
+## Control del Servicio en Desarrollo (`javier.bat`)
 Puedes abrir `javier.bat` con doble clic para usar el menú interactivo o ejecutarlo por consola:
 ```powershell
 .\javier.bat start              # Inicia el supervisor en segundo plano
@@ -30,6 +57,14 @@ Puedes abrir `javier.bat` con doble clic para usar el menú interactivo o ejecut
 ```
 
 ## Changelog
+
+### v0.7.0
+- **Ediciones Instalable y Portable (`.exe`)**: Empaquetado autónomo sin necesidad de Python mediante PyInstaller e Inno Setup 6 (`JAVIER-Setup.exe` con instalación sin permisos de administrador y `JAVIER-Portable.exe` en un solo archivo).
+- **Resolución Inteligente de Rutas (`runtime_paths.py`)**: Separación automática de almacenamiento para modo desarrollo, edición instalada (`%APPDATA%\JAVIER`) y edición portable (junto al ejecutable), protegiendo credenciales y configuración al actualizar.
+- **Interfaz Ligera y Bandeja del Sistema (`desktop_app.py`)**: Icono nativo en la bandeja de Windows con menú rápido y ventana de estado oscura que muestra URLs local/LAN, el **PIN inicial** en el primer arranque y toggle de inicio con Windows.
+- **Auto-Actualizador con Confirmación (`updater.py`)**: Comprobación automática frente a GitHub Releases tanto en la edición instalada como en la portable, con notificación, barra de descarga, verificación de integridad (`MZ` y tamaño) y actualización automática tras confirmar.
+- **CI/CD de Releases y Assets**: Ícono multi-resolución (`assets/javier.ico`), plantilla base `config/settings.example.json`, script `build_release.ps1` y workflow `.github/workflows/release.yml` para publicación automática al etiquetar versiones.
+- **Estabilidad en Ejecutables `--noconsole`**: Telemetría GPU directa vía `nvidia-smi` sin parpadeo de consola ni dependencia de `distutils`, inicialización COM por hilo para WMI y lanzamiento silencioso de comandos en `plugins/launcher.py`.
 
 ### v0.6.0
 - Supervisor en Segundo Plano: Nuevo módulo `service.py` para ejecución invisible (`pythonw`), control de instancia única por mutex de Windows, recuperación ante fallos y logs rotativos en `logs/javier.log`.

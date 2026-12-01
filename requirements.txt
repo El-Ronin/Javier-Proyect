@@ -4,3 +4,4 @@ psutil
 gputil
 setuptools
 wmi
+pywin32
