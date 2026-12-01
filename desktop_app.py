@@ -135,6 +135,18 @@ def adquirir_mutex_unico() -> bool:
     return True
 
 
+def liberar_mutex_unico():
+    global _mutex_handle
+    if _mutex_handle:
+        try:
+            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+            kernel32.CloseHandle(_mutex_handle)
+        except Exception:
+            pass
+        _mutex_handle = None
+
+
 def obtener_ip_local() -> str:
     try:
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
@@ -501,6 +513,7 @@ class JavierDesktopApp:
                 APP_NAME,
                 f"Actualizado correctamente a v{APP_VERSION}. Servidor activo en puerto {self.puerto}.",
             )
+            self.root.after(300, self.show_status_window)
         elif not javier_server.sistema_configurado():
             self.root.after(200, self.show_status_window)
         elif not self.background:
@@ -1272,6 +1285,7 @@ class JavierDesktopApp:
             self.root.destroy()
         except Exception:
             pass
+        liberar_mutex_unico()
 
     def run(self):
         self.root.mainloop()
@@ -1308,4 +1322,4 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    os._exit(main())

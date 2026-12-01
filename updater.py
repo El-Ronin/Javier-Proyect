@@ -211,16 +211,59 @@ def build_portable_swap_script(
     return cmd_path
 
 
+def build_installed_update_script(
+    installer_path: str,
+    app_exe: str,
+    pid: int,
+    cmd_path: str | None = None,
+) -> str:
+    if not cmd_path:
+        cmd_dir = os.path.join(tempfile.gettempdir(), "JAVIER_Update")
+        os.makedirs(cmd_dir, exist_ok=True)
+        cmd_path = os.path.join(cmd_dir, "apply_installed_update.cmd")
+
+    log_path = os.path.join(os.path.dirname(cmd_path), "setup_install.log")
+    exe_name = os.path.basename(app_exe) or "JAVIER.exe"
+    script_content = (
+        "@echo off\r\n"
+        "setlocal\r\n"
+        f'set "INSTALLER={installer_path}"\r\n'
+        f'set "APP_EXE={app_exe}"\r\n'
+        f'set "EXE_NAME={exe_name}"\r\n'
+        f'set "LOG_FILE={log_path}"\r\n'
+        f"set /a OLD_PID={int(pid)}\r\n"
+        "set /a TRIES=0\r\n"
+        ":WAIT_EXIT\r\n"
+        "if %TRIES% GEQ 20 goto RUN_SETUP\r\n"
+        'tasklist /FI "PID eq %OLD_PID%" 2>nul | find "%OLD_PID%" >nul\r\n'
+        "if errorlevel 1 goto RUN_SETUP\r\n"
+        "set /a TRIES+=1\r\n"
+        "ping -n 2 127.0.0.1 >nul\r\n"
+        "goto WAIT_EXIT\r\n"
+        ":RUN_SETUP\r\n"
+        'start /wait "" "%INSTALLER%" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /LOG="%LOG_FILE%"\r\n'
+        "ping -n 3 127.0.0.1 >nul\r\n"
+        'tasklist /FI "IMAGENAME eq %EXE_NAME%" 2>nul | find /I "%EXE_NAME%" >nul\r\n'
+        "if errorlevel 1 (\r\n"
+        '    if exist "%APP_EXE%" start "" "%APP_EXE%" --updated --background\r\n'
+        ")\r\n"
+        '(goto) 2>nul & del "%~f0"\r\n'
+    )
+    with open(cmd_path, "w", encoding="utf-8") as f:
+        f.write(script_content)
+    return cmd_path
+
+
 def apply_installed_update(installer_path: str, shutdown_fn) -> None:
-    flags = subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0
+    app_exe = os.path.abspath(sys.executable)
+    cmd_path = build_installed_update_script(installer_path, app_exe, os.getpid())
+    flags = (
+        (subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP)
+        if os.name == "nt"
+        else 0
+    )
     subprocess.Popen(
-        [
-            installer_path,
-            "/VERYSILENT",
-            "/SUPPRESSMSGBOXES",
-            "/NORESTART",
-            "/CLOSEAPPLICATIONS",
-        ],
+        ["cmd.exe", "/c", cmd_path],
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,

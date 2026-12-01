@@ -27,9 +27,8 @@ UninstallDisplayIcon={app}\{#MyAppExeName}
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
-CloseApplications=yes
+CloseApplications=force
 RestartApplications=no
-AppMutex=Local\JavierDesktopAppMutex
 
 [Languages]
 Name: "spanish"; MessagesFile: "compiler:Languages\Spanish.isl"
@@ -49,7 +48,21 @@ Name: "{userstartup}\JAVIER-App"; Filename: "{app}\{#MyAppExeName}"; Parameters:
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "Iniciar J.A.V.I.E.R. ahora"; Flags: nowait postinstall skipifsilent
-Filename: "{app}\{#MyAppExeName}"; Parameters: "--updated"; Flags: nowait; Check: WizardSilent
+Filename: "{app}\{#MyAppExeName}"; Parameters: "--updated --background"; Flags: nowait; Check: WizardSilent
 
 [UninstallRun]
 Filename: "taskkill.exe"; Parameters: "/F /IM {#MyAppExeName}"; Flags: runhidden; RunOnceId: "StopJavier"
+
+[Code]
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  ResultCode: Integer;
+begin
+  if WizardSilent then
+  begin
+    Sleep(2000);
+    Exec('taskkill.exe', '/F /IM {#MyAppExeName}', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+    Sleep(500);
+  end;
+  Result := '';
+end;

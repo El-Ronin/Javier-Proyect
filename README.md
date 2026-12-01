@@ -61,6 +61,9 @@ Puedes abrir `javier.bat` con doble clic para usar el menú interactivo o ejecut
 
 ## Changelog
 
+### v0.8.1
+- **Fix Auto-Actualización Silenciosa (`installer/javier.iss`, `updater.py`, `desktop_app.py`)**: Corrección de la condición de carrera con `AppMutex` en actualizaciones silenciosas (`/VERYSILENT`), sincronización previa de cierre de proceso en `PrepareToInstall` y en script auxiliar `.cmd`, liberación explícita del mutex al cerrar y apertura automática de la ventana de estado al finalizar la actualización.
+
 ### v0.8.0
 - **Acceso Global HTTPS Integrado (`plugins/tunnel.py`)**: Nuevo gestor de Cloudflare Tunnel que descarga automáticamente `cloudflared` en `DATA_DIR/bin/` al primer uso, expone el servidor de forma segura mediante HTTPS (`https://*.trycloudflare.com`) sin abrir puertos ni depender de IP pública, y se reconecta automáticamente ante caídas de red (con soporte opcional de token/dominio fijo en `config["tunel"]`).
 - **Controles de Acceso Global en UI y Bandeja (`desktop_app.py`)**: Tarjeta en vivo en la ventana de estado para ver, copiar, abrir o regenerar el link global y activar/desactivar el túnel desde la ventana o el menú de la bandeja del sistema; incluye detección amigable si el puerto local ya está en uso.
