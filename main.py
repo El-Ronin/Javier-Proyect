@@ -12,6 +12,7 @@ from plugins.system import apagar_equipo, reiniciar_equipo, suspender_equipo, bl
 from plugins.media import ajustar_volumen, alternar_reproduccion, cambiar_pista
 from plugins.telemetry import obtener_estado_sistema
 from runtime_paths import get_bundle_dir, get_config_file, get_example_config_file
+from version import APP_VERSION
 
 BUNDLE_DIR = get_bundle_dir()
 RUTA_CONFIG = get_config_file()
@@ -253,6 +254,10 @@ def panel_control():
     return render_template("index.html", acciones=acciones)
 
 # --- API ENDPOINTS ---
+
+@app.route('/api/ping')
+def ruta_ping():
+    return jsonify({"app": "JAVIER", "status": "ok", "version": APP_VERSION})
 
 @app.route('/api/telemetria')
 @requerir_login

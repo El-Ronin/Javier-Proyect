@@ -17,7 +17,7 @@ import win32com.client
 import win32con
 import win32gui
 import winerror
-from werkzeug.serving import make_server
+from werkzeug.serving import ThreadedWSGIServer
 
 import main as javier_server
 from plugins.tunnel import CloudflareTunnelManager
@@ -403,6 +403,52 @@ class TrayIconThread(threading.Thread):
         return 0
 
 
+class _ExclusiveWSGIServer(ThreadedWSGIServer):
+    allow_reuse_address = False
+
+    def server_bind(self):
+        if os.name == "nt" and hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+
+def puerto_disponible(puerto: int) -> bool:
+    try:
+        with socket.create_connection(("127.0.0.1", puerto), timeout=0.25):
+            return False
+    except OSError:
+        pass
+
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        if os.name == "nt" and hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        sock.bind(("0.0.0.0", puerto))
+        return True
+    except OSError:
+        return False
+    finally:
+        try:
+            sock.close()
+        except OSError:
+            pass
+
+
+def seleccionar_puerto_libre(puerto_preferido: int) -> int:
+    for candidato in range(puerto_preferido, puerto_preferido + 26):
+        if puerto_disponible(candidato):
+            return candidato
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        sock.bind(("0.0.0.0", 0))
+        return int(sock.getsockname()[1])
+    finally:
+        try:
+            sock.close()
+        except OSError:
+            pass
+
+
 class JavierDesktopApp:
     BG = "#0d1117"
     CARD = "#161b22"
@@ -432,11 +478,20 @@ class JavierDesktopApp:
         self.root.withdraw()
         self._apply_window_icon(self.root)
 
-        self.host, self.puerto = javier_server.obtener_host_puerto()
+        self.host, puerto_preferido = javier_server.obtener_host_puerto()
+        self.puerto = seleccionar_puerto_libre(puerto_preferido)
+        self._puerto_alternativo = self.puerto != puerto_preferido
+        if self._puerto_alternativo:
+            self.logger.warning(
+                "Puerto %s ocupado por otro programa; usando automáticamente el puerto %s.",
+                puerto_preferido,
+                self.puerto,
+            )
+
         try:
-            self.server = make_server(self.host, self.puerto, javier_server.app, threaded=True)
-        except OSError as exc:
-            self.logger.error("Puerto %s ocupado al iniciar: %s", self.puerto, exc)
+            self.server = _ExclusiveWSGIServer(self.host, self.puerto, javier_server.app)
+        except (OSError, SystemExit) as exc:
+            self.logger.error("No se pudo iniciar en puerto %s: %s", self.puerto, exc)
             if not self.background:
                 messagebox.showerror(
                     f"{APP_NAME} — Puerto ocupado",
@@ -903,9 +958,14 @@ class JavierDesktopApp:
         local_url = f"http://127.0.0.1:{self.puerto}"
         lan_url = f"http://{ip_lan}:{self.puerto}"
 
+        estado_puerto = (
+            f"●  ONLINE en puerto {self.puerto} (puerto alternativo)"
+            if self._puerto_alternativo
+            else f"●  ONLINE en puerto {self.puerto}"
+        )
         tk.Label(
             info_card,
-            text=f"●  ONLINE en puerto {self.puerto}",
+            text=estado_puerto,
             bg=self.CARD,
             fg=self.GREEN,
             font=("Segoe UI", 10, "bold"),
@@ -995,6 +1055,7 @@ class JavierDesktopApp:
             relief="flat",
             font=("Consolas", 9),
             width=46,
+            takefocus=0,
         )
         global_url_entry.pack(fill="x", ipady=4, pady=(0, 8))
 
@@ -1133,7 +1194,7 @@ class JavierDesktopApp:
                 global_status_lbl.config(
                     text="⚠  ACCESO GLOBAL EN ESPERA", fg=self.WARN
                 )
-                global_url_var.set("Configura tu contraseña inicial primero para activar el link global")
+                global_url_var.set("Configura tu contraseña inicial para activar")
                 btn_copy_global.config(state="disabled")
                 btn_open_global.config(state="disabled")
                 btn_regen_global.config(state="disabled")

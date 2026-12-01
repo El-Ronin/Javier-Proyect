@@ -1,5 +1,5 @@
 APP_NAME = "J.A.V.I.E.R."
-APP_VERSION = "0.8.1"
+APP_VERSION = "0.8.2"
 GITHUB_REPO = "El-Ronin/Javier-Proyect"
 GITHUB_API_LATEST = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 GITHUB_RELEASES_URL = f"https://github.com/{GITHUB_REPO}/releases/latest"

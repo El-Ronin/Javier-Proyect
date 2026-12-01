@@ -61,6 +61,10 @@ Puedes abrir `javier.bat` con doble clic para usar el menú interactivo o ejecut
 
 ## Changelog
 
+### v0.8.2
+- **Enlace Exclusivo de Puerto y Fallback Automático (`desktop_app.py`)**: Reemplazo del socket de Werkzeug con `SO_EXCLUSIVEADDRUSE` en Windows (`_ExclusiveWSGIServer`) para impedir colisiones silenciosas con otras apps en el puerto `5001` (`ERR_INVALID_HTTP_RESPONSE`) y selección automática de un puerto libre (`5001..5026`) si el predeterminado está ocupado.
+- **Endpoint de Identidad (`main.py`)**: Nuevo endpoint `/api/ping` (`{"app": "JAVIER", "status": "ok", "version": "..."}`) y mejora visual en la tarjeta de Acceso Global de la ventana de estado.
+
 ### v0.8.1
 - **Fix Auto-Actualización Silenciosa (`installer/javier.iss`, `updater.py`, `desktop_app.py`)**: Corrección de la condición de carrera con `AppMutex` en actualizaciones silenciosas (`/VERYSILENT`), sincronización previa de cierre de proceso en `PrepareToInstall` y en script auxiliar `.cmd`, liberación explícita del mutex al cerrar y apertura automática de la ventana de estado al finalizar la actualización.
 
