@@ -2,25 +2,45 @@
 <html lang="es">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>J.A.V.I.E.R. — Acceso</title>
     <script>
         (function () {
             try {
-                var t = localStorage.getItem('javier_theme');
-                if (t === 'light' || t === 'dark') {
-                    document.documentElement.setAttribute('data-theme', t);
-                }
+                var root = document.documentElement;
+                var raw = localStorage.getItem('javier_ui_prefs');
+                var prefs = raw ? JSON.parse(raw) : {};
+                var themePref = prefs.theme || localStorage.getItem('javier_theme') || 'dark';
+                var resolved = themePref === 'system'
+                    ? (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark')
+                    : (themePref === 'light' ? 'light' : 'dark');
+                root.setAttribute('data-theme', resolved);
+                if (prefs.accent) root.setAttribute('data-accent', prefs.accent);
+                if (prefs.glass) root.setAttribute('data-glass', prefs.glass);
+                if (prefs.motion) root.setAttribute('data-motion', prefs.motion);
             } catch (e) {}
         })();
     </script>
     <link rel="stylesheet" href="{{ url_for('static', filename='css/styles.css') }}">
 </head>
 <body class="auth-page">
+    <div class="ambient-bg" aria-hidden="true">
+        <div class="ambient-orb ambient-orb-1"></div>
+        <div class="ambient-orb ambient-orb-2"></div>
+    </div>
+
     <div class="auth-header">
         <h1>J.A.V.I.E.R.</h1>
         <button type="button" id="btn-theme-toggle" class="btn-icon" title="Cambiar entre modo claro y oscuro" aria-label="Cambiar tema">
-            <span id="theme-icon">☀️</span>
+            <span class="theme-icon-wrap" aria-hidden="true">
+                <svg class="theme-icon-sun" viewBox="0 0 24 24">
+                    <circle cx="12" cy="12" r="4"></circle>
+                    <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path>
+                </svg>
+                <svg class="theme-icon-moon" viewBox="0 0 24 24">
+                    <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+                </svg>
+            </span>
             <span class="btn-icon-label" id="theme-label">Claro</span>
         </button>
     </div>

@@ -2,22 +2,36 @@
 <html lang="es">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>J.A.V.I.E.R. — Control Remoto</title>
     <script>
         (function () {
             try {
-                var t = localStorage.getItem('javier_theme');
-                if (t === 'light' || t === 'dark') {
-                    document.documentElement.setAttribute('data-theme', t);
-                }
+                var root = document.documentElement;
+                var raw = localStorage.getItem('javier_ui_prefs');
+                var prefs = raw ? JSON.parse(raw) : {};
+                var themePref = prefs.theme || localStorage.getItem('javier_theme') || 'dark';
+                var resolved = themePref === 'system'
+                    ? (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark')
+                    : (themePref === 'light' ? 'light' : 'dark');
+                root.setAttribute('data-theme', resolved);
+                if (prefs.accent) root.setAttribute('data-accent', prefs.accent);
+                if (prefs.density) root.setAttribute('data-density', prefs.density);
+                if (prefs.glass) root.setAttribute('data-glass', prefs.glass);
+                if (prefs.columns) root.setAttribute('data-columns', prefs.columns);
+                if (prefs.motion) root.setAttribute('data-motion', prefs.motion);
             } catch (e) {}
         })();
     </script>
     <link rel="stylesheet" href="{{ url_for('static', filename='css/styles.css') }}">
 </head>
 <body>
-    <header class="topbar">
+    <div class="ambient-bg" aria-hidden="true">
+        <div class="ambient-orb ambient-orb-1"></div>
+        <div class="ambient-orb ambient-orb-2"></div>
+    </div>
+
+    <header class="topbar" id="topbar">
         <div class="brand-group">
             <span class="brand-dot" aria-hidden="true"></span>
             <span class="brand-title">J.A.V.I.E.R.</span>
@@ -25,18 +39,47 @@
         </div>
         <div class="topbar-actions">
             <button type="button" id="btn-theme-toggle" class="btn-icon" title="Cambiar entre modo claro y oscuro" aria-label="Cambiar tema">
-                <span id="theme-icon">☀️</span>
+                <span class="theme-icon-wrap" aria-hidden="true">
+                    <svg class="theme-icon-sun" viewBox="0 0 24 24">
+                        <circle cx="12" cy="12" r="4"></circle>
+                        <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path>
+                    </svg>
+                    <svg class="theme-icon-moon" viewBox="0 0 24 24">
+                        <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+                    </svg>
+                </span>
                 <span class="btn-icon-label" id="theme-label">Claro</span>
             </button>
-            <button type="button" id="btn-reset-layout" class="btn-icon" title="Restablecer orden de tarjetas" aria-label="Restablecer diseño">
-                <span>↺</span>
-                <span class="btn-icon-label">Ordenar</span>
+
+            <button type="button" id="btn-customize" class="btn-icon" title="Personalizar apariencia y tarjetas" aria-label="Personalizar">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <line x1="4" y1="21" x2="4" y2="14"></line>
+                    <line x1="4" y1="10" x2="4" y2="3"></line>
+                    <line x1="12" y1="21" x2="12" y2="12"></line>
+                    <line x1="12" y1="8" x2="12" y2="3"></line>
+                    <line x1="20" y1="21" x2="20" y2="16"></line>
+                    <line x1="20" y1="12" x2="20" y2="3"></line>
+                    <line x1="1" y1="14" x2="7" y2="14"></line>
+                    <line x1="9" y1="8" x2="15" y2="8"></line>
+                    <line x1="17" y1="16" x2="23" y2="16"></line>
+                </svg>
+                <span class="btn-icon-label">Personalizar</span>
             </button>
+
             <button type="button" id="btn-help" class="btn-icon" title="Guía rápida de uso" aria-label="Ayuda">
-                <span>?</span>
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <circle cx="12" cy="12" r="10"></circle>
+                    <path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"></path>
+                    <line x1="12" y1="17" x2="12.01" y2="17"></line>
+                </svg>
             </button>
+
             <button type="button" class="btn-icon btn-icon-danger" onclick="window.location.href='/logout'" title="Cerrar sesión" aria-label="Cerrar sesión">
-                <span>⎋</span>
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path>
+                    <polyline points="16 17 21 12 16 7"></polyline>
+                    <line x1="21" y1="12" x2="9" y2="12"></line>
+                </svg>
                 <span class="btn-icon-label">Salir</span>
             </button>
         </div>
@@ -47,46 +90,62 @@
         <section class="card" data-card-id="telemetry">
             <div class="card-header">
                 <div class="card-title-wrap">
-                    <span class="card-drag-handle" title="Arrastra para reordenar" aria-label="Arrastrar tarjeta">⋮⋮</span>
+                    <span class="card-drag-handle" title="Arrastra para reordenar" aria-label="Arrastrar tarjeta">
+                        <svg viewBox="0 0 16 16" aria-hidden="true">
+                            <circle cx="5" cy="3.5" r="1.25"></circle><circle cx="11" cy="3.5" r="1.25"></circle>
+                            <circle cx="5" cy="8" r="1.25"></circle><circle cx="11" cy="8" r="1.25"></circle>
+                            <circle cx="5" cy="12.5" r="1.25"></circle><circle cx="11" cy="12.5" r="1.25"></circle>
+                        </svg>
+                    </span>
                     <h2>Estado del Sistema</h2>
                     <span class="pin-badge">Fijada</span>
                 </div>
                 <div class="card-controls">
-                    <button type="button" class="btn-card-ctrl" data-action="up" title="Mover arriba" aria-label="Mover arriba">↑</button>
-                    <button type="button" class="btn-card-ctrl" data-action="down" title="Mover abajo" aria-label="Mover abajo">↓</button>
-                    <button type="button" class="btn-card-ctrl" data-action="pin" title="Fijar arriba" aria-label="Fijar tarjeta">📌</button>
-                    <button type="button" class="btn-card-ctrl" data-action="collapse" title="Contraer o expandir" aria-label="Contraer tarjeta">▾</button>
+                    <button type="button" class="btn-card-ctrl" data-action="up" title="Mover arriba" aria-label="Mover arriba">
+                        <svg viewBox="0 0 24 24"><polyline points="18 15 12 9 6 15"></polyline></svg>
+                    </button>
+                    <button type="button" class="btn-card-ctrl" data-action="down" title="Mover abajo" aria-label="Mover abajo">
+                        <svg viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"></polyline></svg>
+                    </button>
+                    <button type="button" class="btn-card-ctrl" data-action="pin" title="Fijar arriba" aria-label="Fijar tarjeta">
+                        <svg viewBox="0 0 24 24"><path d="M12 17v5"></path><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"></path></svg>
+                    </button>
+                    <button type="button" class="btn-card-ctrl" data-action="collapse" title="Contraer o expandir" aria-label="Contraer tarjeta">
+                        <svg viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"></polyline></svg>
+                    </button>
                 </div>
             </div>
-            <div class="card-body">
-                <div class="telemetry-stack">
-                    <div>
-                        <div class="metric-row">
-                            <span>CPU <small id="cpu-info" class="metric-sub"></small></span>
-                            <span id="cpu-val" class="metric-val">--%</span>
+            <div class="card-body-wrap">
+                <div class="card-body">
+                    <div class="telemetry-stack">
+                        <div>
+                            <div class="metric-row">
+                                <span class="metric-label">CPU <small id="cpu-info" class="metric-sub"></small></span>
+                                <span id="cpu-val" class="metric-val">--%</span>
+                            </div>
+                            <div class="progress-bg">
+                                <div id="cpu-bar" class="progress-fill progress-cpu" style="width: 0%;"></div>
+                            </div>
                         </div>
-                        <div class="progress-bg">
-                            <div id="cpu-bar" class="progress-fill progress-cpu" style="width: 0%;"></div>
-                        </div>
-                    </div>
 
-                    <div>
-                        <div class="metric-row">
-                            <span>RAM <small id="ram-info" class="metric-sub">--</small></span>
-                            <span id="ram-val" class="metric-val">--%</span>
+                        <div>
+                            <div class="metric-row">
+                                <span class="metric-label">RAM <small id="ram-info" class="metric-sub">--</small></span>
+                                <span id="ram-val" class="metric-val">--%</span>
+                            </div>
+                            <div class="progress-bg">
+                                <div id="ram-bar" class="progress-fill progress-ram" style="width: 0%;"></div>
+                            </div>
                         </div>
-                        <div class="progress-bg">
-                            <div id="ram-bar" class="progress-fill progress-ram" style="width: 0%;"></div>
-                        </div>
-                    </div>
 
-                    <div>
-                        <div class="metric-row">
-                            <span>GPU <small id="gpu-info" class="metric-sub">--</small></span>
-                            <span id="gpu-val" class="metric-val">--%</span>
-                        </div>
-                        <div class="progress-bg">
-                            <div id="gpu-bar" class="progress-fill progress-gpu" style="width: 0%;"></div>
+                        <div>
+                            <div class="metric-row">
+                                <span class="metric-label">GPU <small id="gpu-info" class="metric-sub">--</small></span>
+                                <span id="gpu-val" class="metric-val">--%</span>
+                            </div>
+                            <div class="progress-bg">
+                                <div id="gpu-bar" class="progress-fill progress-gpu" style="width: 0%;"></div>
+                            </div>
                         </div>
                     </div>
                 </div>
@@ -97,27 +156,61 @@
         <section class="card" data-card-id="media">
             <div class="card-header">
                 <div class="card-title-wrap">
-                    <span class="card-drag-handle" title="Arrastra para reordenar" aria-label="Arrastrar tarjeta">⋮⋮</span>
+                    <span class="card-drag-handle" title="Arrastra para reordenar" aria-label="Arrastrar tarjeta">
+                        <svg viewBox="0 0 16 16" aria-hidden="true">
+                            <circle cx="5" cy="3.5" r="1.25"></circle><circle cx="11" cy="3.5" r="1.25"></circle>
+                            <circle cx="5" cy="8" r="1.25"></circle><circle cx="11" cy="8" r="1.25"></circle>
+                            <circle cx="5" cy="12.5" r="1.25"></circle><circle cx="11" cy="12.5" r="1.25"></circle>
+                        </svg>
+                    </span>
                     <h2>Multimedia & Audio</h2>
                     <span class="pin-badge">Fijada</span>
                 </div>
                 <div class="card-controls">
-                    <button type="button" class="btn-card-ctrl" data-action="up" title="Mover arriba" aria-label="Mover arriba">↑</button>
-                    <button type="button" class="btn-card-ctrl" data-action="down" title="Mover abajo" aria-label="Mover abajo">↓</button>
-                    <button type="button" class="btn-card-ctrl" data-action="pin" title="Fijar arriba" aria-label="Fijar tarjeta">📌</button>
-                    <button type="button" class="btn-card-ctrl" data-action="collapse" title="Contraer o expandir" aria-label="Contraer tarjeta">▾</button>
+                    <button type="button" class="btn-card-ctrl" data-action="up" title="Mover arriba" aria-label="Mover arriba">
+                        <svg viewBox="0 0 24 24"><polyline points="18 15 12 9 6 15"></polyline></svg>
+                    </button>
+                    <button type="button" class="btn-card-ctrl" data-action="down" title="Mover abajo" aria-label="Mover abajo">
+                        <svg viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"></polyline></svg>
+                    </button>
+                    <button type="button" class="btn-card-ctrl" data-action="pin" title="Fijar arriba" aria-label="Fijar tarjeta">
+                        <svg viewBox="0 0 24 24"><path d="M12 17v5"></path><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"></path></svg>
+                    </button>
+                    <button type="button" class="btn-card-ctrl" data-action="collapse" title="Contraer o expandir" aria-label="Contraer tarjeta">
+                        <svg viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"></polyline></svg>
+                    </button>
                 </div>
             </div>
-            <div class="card-body">
-                <div class="grid-3">
-                    <button type="button" onclick="enviar('/api/media/anterior')">⏮ Ant</button>
-                    <button type="button" onclick="enviar('/api/media/play_pause')">⏯ Play</button>
-                    <button type="button" onclick="enviar('/api/media/siguiente')">⏭ Sig</button>
-                </div>
-                <div class="grid-3" style="margin-top: 10px;">
-                    <button type="button" onclick="enviar('/api/media/bajar')">🔉 -Vol</button>
-                    <button type="button" onclick="enviar('/api/media/mutear')">🔇 Mute</button>
-                    <button type="button" onclick="enviar('/api/media/subir')">🔊 +Vol</button>
+            <div class="card-body-wrap">
+                <div class="card-body">
+                    <div class="grid-3">
+                        <button type="button" onclick="enviar('/api/media/anterior')">
+                            <svg viewBox="0 0 24 24"><polygon points="19 20 9 12 19 4 19 20"></polygon><line x1="5" y1="19" x2="5" y2="5"></line></svg>
+                            <span>Ant</span>
+                        </button>
+                        <button type="button" onclick="enviar('/api/media/play_pause')">
+                            <svg viewBox="0 0 24 24"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>
+                            <span>Play</span>
+                        </button>
+                        <button type="button" onclick="enviar('/api/media/siguiente')">
+                            <svg viewBox="0 0 24 24"><polygon points="5 4 15 12 5 20 5 4"></polygon><line x1="19" y1="5" x2="19" y2="19"></line></svg>
+                            <span>Sig</span>
+                        </button>
+                    </div>
+                    <div class="grid-3">
+                        <button type="button" onclick="enviar('/api/media/bajar')">
+                            <svg viewBox="0 0 24 24"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path></svg>
+                            <span>-Vol</span>
+                        </button>
+                        <button type="button" onclick="enviar('/api/media/mutear')">
+                            <svg viewBox="0 0 24 24"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><line x1="23" y1="9" x2="17" y2="15"></line><line x1="17" y1="9" x2="23" y2="15"></line></svg>
+                            <span>Mute</span>
+                        </button>
+                        <button type="button" onclick="enviar('/api/media/subir')">
+                            <svg viewBox="0 0 24 24"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path><path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path></svg>
+                            <span>+Vol</span>
+                        </button>
+                    </div>
                 </div>
             </div>
         </section>
@@ -126,33 +219,49 @@
         <section class="card" data-card-id="processes">
             <div class="card-header">
                 <div class="card-title-wrap">
-                    <span class="card-drag-handle" title="Arrastra para reordenar" aria-label="Arrastrar tarjeta">⋮⋮</span>
+                    <span class="card-drag-handle" title="Arrastra para reordenar" aria-label="Arrastrar tarjeta">
+                        <svg viewBox="0 0 16 16" aria-hidden="true">
+                            <circle cx="5" cy="3.5" r="1.25"></circle><circle cx="11" cy="3.5" r="1.25"></circle>
+                            <circle cx="5" cy="8" r="1.25"></circle><circle cx="11" cy="8" r="1.25"></circle>
+                            <circle cx="5" cy="12.5" r="1.25"></circle><circle cx="11" cy="12.5" r="1.25"></circle>
+                        </svg>
+                    </span>
                     <h2>Procesos Activos</h2>
                     <span class="pin-badge">Fijada</span>
                 </div>
                 <div class="card-controls">
-                    <button type="button" class="btn-card-ctrl" data-action="up" title="Mover arriba" aria-label="Mover arriba">↑</button>
-                    <button type="button" class="btn-card-ctrl" data-action="down" title="Mover abajo" aria-label="Mover abajo">↓</button>
-                    <button type="button" class="btn-card-ctrl" data-action="pin" title="Fijar arriba" aria-label="Fijar tarjeta">📌</button>
-                    <button type="button" class="btn-card-ctrl" data-action="collapse" title="Contraer o expandir" aria-label="Contraer tarjeta">▾</button>
+                    <button type="button" class="btn-card-ctrl" data-action="up" title="Mover arriba" aria-label="Mover arriba">
+                        <svg viewBox="0 0 24 24"><polyline points="18 15 12 9 6 15"></polyline></svg>
+                    </button>
+                    <button type="button" class="btn-card-ctrl" data-action="down" title="Mover abajo" aria-label="Mover abajo">
+                        <svg viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"></polyline></svg>
+                    </button>
+                    <button type="button" class="btn-card-ctrl" data-action="pin" title="Fijar arriba" aria-label="Fijar tarjeta">
+                        <svg viewBox="0 0 24 24"><path d="M12 17v5"></path><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"></path></svg>
+                    </button>
+                    <button type="button" class="btn-card-ctrl" data-action="collapse" title="Contraer o expandir" aria-label="Contraer tarjeta">
+                        <svg viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"></polyline></svg>
+                    </button>
                 </div>
             </div>
-            <div class="card-body">
-                <div class="process-toolbar">
-                    <span class="process-hint">Ordenar por:</span>
-                    <div class="filter-group">
-                        <button type="button" class="btn-filter active" data-criterio="ram">RAM</button>
-                        <button type="button" class="btn-filter" data-criterio="cpu">CPU</button>
+            <div class="card-body-wrap">
+                <div class="card-body">
+                    <div class="process-toolbar">
+                        <span class="process-hint">Ordenar por:</span>
+                        <div class="filter-group">
+                            <button type="button" class="btn-filter active" data-criterio="ram">RAM</button>
+                            <button type="button" class="btn-filter" data-criterio="cpu">CPU</button>
+                        </div>
                     </div>
-                </div>
 
-                <div id="lista-procesos" class="process-list">
-                    <p style="color: var(--text-secondary); font-size: 0.85rem; text-align: center;">Cargando procesos...</p>
-                </div>
+                    <div id="lista-procesos" class="process-list">
+                        <p class="process-empty">Cargando procesos...</p>
+                    </div>
 
-                <button id="btn-toggle-procesos" class="btn-expand-processes" type="button">
-                    Ver más (Top 10) ▼
-                </button>
+                    <button id="btn-toggle-procesos" class="btn-expand-processes" type="button">
+                        Ver más (Top 10) ▾
+                    </button>
+                </div>
             </div>
         </section>
 
@@ -160,47 +269,197 @@
         <section class="card" data-card-id="system">
             <div class="card-header">
                 <div class="card-title-wrap">
-                    <span class="card-drag-handle" title="Arrastra para reordenar" aria-label="Arrastrar tarjeta">⋮⋮</span>
+                    <span class="card-drag-handle" title="Arrastra para reordenar" aria-label="Arrastrar tarjeta">
+                        <svg viewBox="0 0 16 16" aria-hidden="true">
+                            <circle cx="5" cy="3.5" r="1.25"></circle><circle cx="11" cy="3.5" r="1.25"></circle>
+                            <circle cx="5" cy="8" r="1.25"></circle><circle cx="11" cy="8" r="1.25"></circle>
+                            <circle cx="5" cy="12.5" r="1.25"></circle><circle cx="11" cy="12.5" r="1.25"></circle>
+                        </svg>
+                    </span>
                     <h2>Gestión de Sistema</h2>
                     <span class="pin-badge">Fijada</span>
                 </div>
                 <div class="card-controls">
-                    <button type="button" class="btn-card-ctrl" data-action="up" title="Mover arriba" aria-label="Mover arriba">↑</button>
-                    <button type="button" class="btn-card-ctrl" data-action="down" title="Mover abajo" aria-label="Mover abajo">↓</button>
-                    <button type="button" class="btn-card-ctrl" data-action="pin" title="Fijar arriba" aria-label="Fijar tarjeta">📌</button>
-                    <button type="button" class="btn-card-ctrl" data-action="collapse" title="Contraer o expandir" aria-label="Contraer tarjeta">▾</button>
+                    <button type="button" class="btn-card-ctrl" data-action="up" title="Mover arriba" aria-label="Mover arriba">
+                        <svg viewBox="0 0 24 24"><polyline points="18 15 12 9 6 15"></polyline></svg>
+                    </button>
+                    <button type="button" class="btn-card-ctrl" data-action="down" title="Mover abajo" aria-label="Mover abajo">
+                        <svg viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"></polyline></svg>
+                    </button>
+                    <button type="button" class="btn-card-ctrl" data-action="pin" title="Fijar arriba" aria-label="Fijar tarjeta">
+                        <svg viewBox="0 0 24 24"><path d="M12 17v5"></path><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"></path></svg>
+                    </button>
+                    <button type="button" class="btn-card-ctrl" data-action="collapse" title="Contraer o expandir" aria-label="Contraer tarjeta">
+                        <svg viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"></polyline></svg>
+                    </button>
                 </div>
             </div>
-            <div class="card-body">
-                <div class="grid">
-                    <button type="button" class="btn-system" onclick="enviar('/api/sistema/escritorio')">🖥️ Escritorio</button>
-                    <button type="button" class="btn-system" onclick="enviar('/api/sistema/bloquear')">🔒 Bloquear</button>
-                    <button type="button" class="btn-system" onclick="enviar('/api/sistema/suspender')">🌙 Suspender</button>
-                    <button type="button" class="btn-system" onclick="enviar('/api/sistema/reiniciar')">🔄 Reiniciar</button>
-                    <button type="button" class="btn-danger" style="grid-column: span 2;" onclick="enviar('/api/sistema/apagar')">⏻ Apagar Equipo</button>
+            <div class="card-body-wrap">
+                <div class="card-body">
+                    <div class="grid">
+                        <button type="button" class="btn-system" onclick="enviar('/api/sistema/escritorio')">
+                            <svg viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"></rect><line x1="8" y1="21" x2="16" y2="21"></line><line x1="12" y1="17" x2="12" y2="21"></line></svg>
+                            <span>Escritorio</span>
+                        </button>
+                        <button type="button" class="btn-system" onclick="enviar('/api/sistema/bloquear')">
+                            <svg viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>
+                            <span>Bloquear</span>
+                        </button>
+                        <button type="button" class="btn-system" onclick="enviar('/api/sistema/suspender')">
+                            <svg viewBox="0 0 24 24"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg>
+                            <span>Suspender</span>
+                        </button>
+                        <button type="button" class="btn-system" onclick="enviar('/api/sistema/reiniciar')">
+                            <svg viewBox="0 0 24 24"><polyline points="23 4 23 10 17 10"></polyline><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path></svg>
+                            <span>Reiniciar</span>
+                        </button>
+                        <button type="button" class="btn-danger" style="grid-column: span 2;" onclick="enviar('/api/sistema/apagar')">
+                            <svg viewBox="0 0 24 24"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"></path><line x1="12" y1="2" x2="12" y2="12"></line></svg>
+                            <span>Apagar Equipo</span>
+                        </button>
+                    </div>
                 </div>
             </div>
         </section>
+
+        <div id="empty-dashboard" class="empty-dashboard">
+            <p>Todas las tarjetas están ocultas.</p>
+            <button type="button" id="btn-empty-customize" class="btn-submit">Abrir Personalización</button>
+        </div>
     </main>
 
     <footer class="dashboard-footer">
         <div class="status-bar" id="status">● Sistema Listo</div>
-        <span class="footer-hint">Diseño guardado automáticamente</span>
+        <span class="footer-hint">Sincronizado automáticamente</span>
     </footer>
+
+    <!-- Toast de feedback inmediato -->
+    <div id="toast" class="toast-container" role="status" aria-live="polite">
+        <span class="toast-dot" aria-hidden="true"></span>
+        <span id="toast-text">Listo</span>
+    </div>
+
+    <!-- Drawer de Personalización -->
+    <div id="customize-backdrop" class="drawer-backdrop"></div>
+    <aside id="customize-drawer" class="drawer-panel" role="dialog" aria-modal="true" aria-labelledby="customize-title">
+        <div class="drawer-grab-pill" aria-hidden="true"></div>
+        <div class="drawer-header">
+            <h3 id="customize-title">Personalizar Panel</h3>
+            <button type="button" id="btn-close-customize" class="btn-card-ctrl" aria-label="Cerrar personalización">
+                <svg viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+            </button>
+        </div>
+
+        <div class="drawer-body">
+            <div class="pref-group">
+                <span class="pref-label">Modo de Tema</span>
+                <div class="segmented" data-pref-group="theme">
+                    <button type="button" class="seg-btn" data-pref-value="dark">Oscuro</button>
+                    <button type="button" class="seg-btn" data-pref-value="light">Claro</button>
+                    <button type="button" class="seg-btn" data-pref-value="system">Auto</button>
+                </div>
+            </div>
+
+            <div class="pref-group">
+                <span class="pref-label">Color de Acento</span>
+                <div class="swatch-row" data-pref-group="accent">
+                    <button type="button" class="swatch-btn" data-pref-value="cyan" style="--swatch-color: #58a6ff;">
+                        <span class="swatch-dot"></span><span>Azul</span>
+                    </button>
+                    <button type="button" class="swatch-btn" data-pref-value="violet" style="--swatch-color: #a78bfa;">
+                        <span class="swatch-dot"></span><span>Violeta</span>
+                    </button>
+                    <button type="button" class="swatch-btn" data-pref-value="emerald" style="--swatch-color: #34d399;">
+                        <span class="swatch-dot"></span><span>Verde</span>
+                    </button>
+                    <button type="button" class="swatch-btn" data-pref-value="amber" style="--swatch-color: #fbbf24;">
+                        <span class="swatch-dot"></span><span>Ámbar</span>
+                    </button>
+                    <button type="button" class="swatch-btn" data-pref-value="rose" style="--swatch-color: #fb7185;">
+                        <span class="swatch-dot"></span><span>Rosa</span>
+                    </button>
+                </div>
+            </div>
+
+            <div class="pref-group">
+                <span class="pref-label">Densidad</span>
+                <div class="segmented" data-pref-group="density">
+                    <button type="button" class="seg-btn" data-pref-value="compact">Compacto</button>
+                    <button type="button" class="seg-btn" data-pref-value="comfortable">Cómodo</button>
+                    <button type="button" class="seg-btn" data-pref-value="spacious">Espacioso</button>
+                </div>
+            </div>
+
+            <div class="pref-group">
+                <span class="pref-label">Efecto Cristal</span>
+                <div class="segmented" data-pref-group="glass">
+                    <button type="button" class="seg-btn" data-pref-value="subtle">Sutil</button>
+                    <button type="button" class="seg-btn" data-pref-value="balanced">Equilibrado</button>
+                    <button type="button" class="seg-btn" data-pref-value="vivid">Intenso</button>
+                </div>
+            </div>
+
+            <div class="pref-group">
+                <span class="pref-label">Columnas (PC / Tablet)</span>
+                <div class="segmented" data-pref-group="columns">
+                    <button type="button" class="seg-btn" data-pref-value="auto">Auto</button>
+                    <button type="button" class="seg-btn" data-pref-value="1">1 Col</button>
+                    <button type="button" class="seg-btn" data-pref-value="2">2 Col</button>
+                    <button type="button" class="seg-btn" data-pref-value="3">3 Col</button>
+                </div>
+            </div>
+
+            <div class="pref-group">
+                <span class="pref-label">Animaciones</span>
+                <div class="segmented" data-pref-group="motion">
+                    <button type="button" class="seg-btn" data-pref-value="smooth">Fluidas</button>
+                    <button type="button" class="seg-btn" data-pref-value="reduced">Reducidas</button>
+                </div>
+            </div>
+
+            <div class="pref-group">
+                <span class="pref-label">Tarjetas Visibles</span>
+                <div class="toggle-list">
+                    <label class="toggle-row">
+                        <span>Estado del Sistema</span>
+                        <input type="checkbox" class="toggle-switch" data-card-toggle="telemetry" checked>
+                    </label>
+                    <label class="toggle-row">
+                        <span>Multimedia & Audio</span>
+                        <input type="checkbox" class="toggle-switch" data-card-toggle="media" checked>
+                    </label>
+                    <label class="toggle-row">
+                        <span>Procesos Activos</span>
+                        <input type="checkbox" class="toggle-switch" data-card-toggle="processes" checked>
+                    </label>
+                    <label class="toggle-row">
+                        <span>Gestión de Sistema</span>
+                        <input type="checkbox" class="toggle-switch" data-card-toggle="system" checked>
+                    </label>
+                </div>
+            </div>
+        </div>
+
+        <div class="drawer-footer">
+            <button type="button" id="btn-reset-all">Restablecer</button>
+            <button type="button" id="btn-done-customize" class="btn-submit">Listo</button>
+        </div>
+    </aside>
 
     <!-- Modal de Ayuda Rápida -->
     <div id="help-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="help-modal-title">
         <div class="modal-card">
             <div class="modal-header">
                 <h3 id="help-modal-title">Guía rápida de J.A.V.I.E.R.</h3>
-                <button type="button" id="btn-close-help" class="btn-card-ctrl" aria-label="Cerrar">✕</button>
+                <button type="button" id="btn-close-help" class="btn-card-ctrl" aria-label="Cerrar">
+                    <svg viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+                </button>
             </div>
             <ul class="modal-list">
-                <li><strong>⋮⋮ Arrastrar o ↑ / ↓:</strong> Organiza las tarjetas en el orden que prefieras tanto en PC como en celular.</li>
-                <li><strong>📌 Fijar arriba:</strong> Ancla tus secciones favoritas al inicio del panel.</li>
-                <li><strong>▾ Contraer:</strong> Minimiza cualquier tarjeta para ahorrar espacio en pantallas pequeñas.</li>
-                <li><strong>☀️ / 🌙 Tema Tech:</strong> Alterna entre modo claro y oscuro; tu diseño y tema se recuerdan automáticamente.</li>
-                <li><strong>↺ Restablecer:</strong> Devuelve el orden predeterminado de todas las tarjetas con un clic.</li>
+                <li><strong>Personalizar:</strong> Cambia el color de acento, modo oscuro/claro/automático, densidad, efecto cristal, columnas y qué tarjetas mostrar.</li>
+                <li><strong>Arrastrar o ↑ / ↓:</strong> Reordena las tarjetas con transiciones fluidas en PC y celular.</li>
+                <li><strong>Fijar arriba:</strong> Ancla tus secciones favoritas al inicio del panel.</li>
+                <li><strong>Contraer:</strong> Minimiza suavemente cualquier tarjeta para ganar espacio.</li>
             </ul>
             <button type="button" id="btn-close-help-ok" class="btn-submit" style="width: 100%;">Entendido</button>
         </div>

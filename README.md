@@ -26,7 +26,7 @@ Puedes usar **J.A.V.I.E.R.** sin necesidad de instalar Python mediante cualquier
 - Ejecución desacoplada de comandos, protocolos y herramientas de sistema sin dependencias de rutas fijas.
 - Módulo multimedia nativo para control de volumen y reproducción mediante llamadas directas a la API de Windows.
 - Gestión de energía y seguridad del SO (apagar, reiniciar, suspender, bloqueo de sesión).
-- Dashboard web modular y categorizado para control desde dispositivos móviles.
+- Dashboard web modular, fluido y altamente personalizable (temas oscuro/claro/automático con transición circular, paletas de acento, densidad, efecto cristal, columnas y tarjetas ocultables) con sincronización automática.
 - Autenticación mediante sesiones, protección contra fuerza bruta en login y endpoints protegidos.
 - Acceso remoto global mediante túnel HTTPS integrado de Cloudflare (`plugins/tunnel.py`), sin apertura de puertos.
 - Ejecución silenciosa en segundo plano con inicio automático en Windows y auto-recarga resiliente durante el desarrollo.
@@ -60,6 +60,11 @@ Puedes abrir `javier.bat` con doble clic para usar el menú interactivo o ejecut
 ```
 
 ## Changelog
+
+### v0.8.6
+- **Cambio de Tema con Transición Radial Circular (`View Transitions API`)**: Al alternar entre Modo Oscuro, Modo Claro o Automático (en panel, login y setup), el nuevo tema se expande suavemente desde el botón pulsado, con ícono SVG Sol/Luna animado, fondo ambiental con orbes dinámicos y *cross-fade* fluido de respaldo.
+- **Panel de Personalización en Vivo (`templates/index.html`, `static/css/styles.css`, `static/js/dashboard.js`, `main.py`)**: Nuevo panel deslizante (lateral en PC/tablet y *bottom sheet* en celular) para ajustar modo de tema (Oscuro / Claro / Auto), 5 paletas de acento (Azul, Violeta, Verde, Ámbar, Rosa), densidad de interfaz, intensidad de cristal (*glassmorphism*), columnas en escritorio (`Auto`, `1`, `2`, `3`), nivel de animaciones y visibilidad individual de tarjetas, persistido en `localStorage` y `/api/ui-prefs`.
+- **Interfaz Web Más Fluida y Responsiva**: Reordenamiento de tarjetas con animación **FLIP**, acordeón suave al contraer/expandir, actualización *in-place* sin parpadeo en la lista de procesos, barras de telemetría con cambio de color según carga, íconos SVG consistentes, barra superior *sticky* y notificaciones flotantes (*toast*).
 
 ### v0.8.5
 - **Interfaz de Escritorio Fluida a 60 FPS (`pywebview` / Edge WebView2)**: Migración desde CustomTkinter a **Edge WebView2** nativo de Windows 11 con ventana *frameless* personalizada, esquinas redondeadas DWM y transiciones aceleradas por GPU (`cubic-bezier`).

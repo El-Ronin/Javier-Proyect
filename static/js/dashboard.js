@@ -1,25 +1,59 @@
 // ============================================================
-// J.A.V.I.E.R. Dashboard — Telemetría, Procesos y Layout Interactivo
+// J.A.V.I.E.R. Dashboard — Fluid Motion, Customization & Live Telemetry
 // ============================================================
 
 const DEFAULT_CARDS = ["telemetry", "media", "processes", "system"];
+const VALID_THEMES = ["dark", "light", "system"];
+const VALID_ACCENTS = ["cyan", "violet", "emerald", "amber", "rose"];
+const VALID_DENSITIES = ["compact", "comfortable", "spacious"];
+const VALID_GLASS = ["subtle", "balanced", "vivid"];
+const VALID_COLUMNS = ["auto", "1", "2", "3"];
+const VALID_MOTION = ["smooth", "reduced"];
+
 const STORAGE_KEY_PREFS = "javier_ui_prefs";
 const STORAGE_KEY_THEME = "javier_theme";
 
-let uiPrefs = {
+const DEFAULT_PREFS = {
     theme: "dark",
+    accent: "cyan",
+    density: "comfortable",
+    glass: "balanced",
+    columns: "auto",
+    motion: "smooth",
     order: [...DEFAULT_CARDS],
     pinned: [],
     collapsed: [],
+    hidden: [],
 };
 
+let uiPrefs = { ...DEFAULT_PREFS, order: [...DEFAULT_CARDS] };
+
 let saveTimer = null;
+let toastTimer = null;
+let themeFallbackTimer = null;
 let criterioOrden = "ram";
 let procesosExpandidos = false;
 
+const systemLightQuery = window.matchMedia
+    ? window.matchMedia("(prefers-color-scheme: light)")
+    : null;
+const reducedMotionQuery = window.matchMedia
+    ? window.matchMedia("(prefers-reduced-motion: reduce)")
+    : null;
+
+function motionReducidoActivo() {
+    return uiPrefs.motion === "reduced" || Boolean(reducedMotionQuery && reducedMotionQuery.matches);
+}
+
+function resolverTemaEfectivo(themePref) {
+    if (themePref === "system") {
+        return systemLightQuery && systemLightQuery.matches ? "light" : "dark";
+    }
+    return themePref === "light" ? "light" : "dark";
+}
+
 function sanitizarPrefs(raw) {
     const obj = raw && typeof raw === "object" ? raw : {};
-    const theme = obj.theme === "light" ? "light" : "dark";
 
     const cleanList = (arr, fillDefaults) => {
         const out = [];
@@ -38,11 +72,19 @@ function sanitizarPrefs(raw) {
         return out;
     };
 
+    const pick = (val, allowed, fallback) => (allowed.includes(val) ? val : fallback);
+
     return {
-        theme,
+        theme: pick(obj.theme, VALID_THEMES, "dark"),
+        accent: pick(obj.accent, VALID_ACCENTS, "cyan"),
+        density: pick(obj.density, VALID_DENSITIES, "comfortable"),
+        glass: pick(obj.glass, VALID_GLASS, "balanced"),
+        columns: pick(String(obj.columns || "auto"), VALID_COLUMNS, "auto"),
+        motion: pick(obj.motion, VALID_MOTION, "smooth"),
         order: cleanList(obj.order, true),
         pinned: cleanList(obj.pinned, false),
         collapsed: cleanList(obj.collapsed, false),
+        hidden: cleanList(obj.hidden, false),
     };
 }
 
@@ -51,7 +93,7 @@ function cargarPrefsLocales() {
         const savedStr = localStorage.getItem(STORAGE_KEY_PREFS);
         const savedTheme = localStorage.getItem(STORAGE_KEY_THEME);
         const parsed = savedStr ? JSON.parse(savedStr) : {};
-        if (!parsed.theme && (savedTheme === "light" || savedTheme === "dark")) {
+        if (!parsed.theme && VALID_THEMES.includes(savedTheme)) {
             parsed.theme = savedTheme;
         }
         uiPrefs = sanitizarPrefs(parsed);
@@ -79,16 +121,138 @@ function guardarPrefs(sincronizarServidor = true) {
     }, 300);
 }
 
-function aplicarTema(theme) {
-    const clean = theme === "light" ? "light" : "dark";
-    uiPrefs.theme = clean;
-    document.documentElement.setAttribute("data-theme", clean);
+// ============================================================
+// Toast Feedback
+// ============================================================
 
-    const icon = document.getElementById("theme-icon");
-    const label = document.getElementById("theme-label");
-    if (icon) icon.textContent = clean === "light" ? "🌙" : "☀️";
-    if (label) label.textContent = clean === "light" ? "Oscuro" : "Claro";
+function mostrarToast(mensaje, esError = false) {
+    const toast = document.getElementById("toast");
+    const text = document.getElementById("toast-text");
+    if (!toast || !text) return;
+
+    text.textContent = mensaje;
+    toast.classList.toggle("is-error", Boolean(esError));
+    toast.classList.add("is-visible");
+
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => {
+        toast.classList.remove("is-visible");
+    }, 2400);
 }
+
+// ============================================================
+// Apariencia & Transición Circular de Tema (View Transitions API)
+// ============================================================
+
+function aplicarTema(themePref) {
+    const cleanPref = VALID_THEMES.includes(themePref) ? themePref : "dark";
+    uiPrefs.theme = cleanPref;
+    const resolved = resolverTemaEfectivo(cleanPref);
+    document.documentElement.setAttribute("data-theme", resolved);
+
+    const label = document.getElementById("theme-label");
+    if (label) {
+        label.textContent = resolved === "light" ? "Oscuro" : "Claro";
+    }
+    sincronizarControlesPersonalizacion();
+}
+
+function transicionarTema(nextThemePref, originEvent) {
+    const prevResolved = document.documentElement.getAttribute("data-theme") || "dark";
+    const nextResolved = resolverTemaEfectivo(nextThemePref);
+
+    // Si el tema visual efectivo no cambia (ej. de "dark" a "system" cuando el sistema es oscuro)
+    if (prevResolved === nextResolved) {
+        aplicarTema(nextThemePref);
+        return;
+    }
+
+    const canViewTransition =
+        typeof document.startViewTransition === "function" && !motionReducidoActivo();
+
+    if (!canViewTransition) {
+        const root = document.documentElement;
+        root.classList.add("theme-transitioning");
+        aplicarTema(nextThemePref);
+        if (themeFallbackTimer) clearTimeout(themeFallbackTimer);
+        themeFallbackTimer = setTimeout(() => {
+            root.classList.remove("theme-transitioning");
+        }, 480);
+        return;
+    }
+
+    let x = window.innerWidth / 2;
+    let y = 0;
+    if (originEvent && typeof originEvent.clientX === "number" && (originEvent.clientX || originEvent.clientY)) {
+        x = originEvent.clientX;
+        y = originEvent.clientY;
+    } else if (originEvent && originEvent.currentTarget && originEvent.currentTarget.getBoundingClientRect) {
+        const rect = originEvent.currentTarget.getBoundingClientRect();
+        x = rect.left + rect.width / 2;
+        y = rect.top + rect.height / 2;
+    }
+
+    const maxRadius = Math.hypot(
+        Math.max(x, window.innerWidth - x),
+        Math.max(y, window.innerHeight - y)
+    );
+
+    const transition = document.startViewTransition(() => {
+        aplicarTema(nextThemePref);
+    });
+
+    transition.ready
+        .then(() => {
+            document.documentElement.animate(
+                {
+                    clipPath: [
+                        `circle(0px at ${x}px ${y}px)`,
+                        `circle(${maxRadius}px at ${x}px ${y}px)`,
+                    ],
+                },
+                {
+                    duration: 560,
+                    easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+                    pseudoElement: "::view-transition-new(root)",
+                }
+            );
+        })
+        .catch(() => {});
+}
+
+function aplicarApariencia() {
+    const root = document.documentElement;
+    root.setAttribute("data-accent", uiPrefs.accent);
+    root.setAttribute("data-density", uiPrefs.density);
+    root.setAttribute("data-glass", uiPrefs.glass);
+    root.setAttribute("data-columns", uiPrefs.columns);
+    root.setAttribute("data-motion", uiPrefs.motion);
+    sincronizarControlesPersonalizacion();
+}
+
+function sincronizarControlesPersonalizacion() {
+    const drawer = document.getElementById("customize-drawer");
+    if (!drawer) return;
+
+    drawer.querySelectorAll("[data-pref-group]").forEach((group) => {
+        const key = group.dataset.prefGroup;
+        const currentVal = uiPrefs[key];
+        group.querySelectorAll("[data-pref-value]").forEach((btn) => {
+            const active = btn.dataset.prefValue === String(currentVal);
+            btn.classList.toggle("is-active", active);
+            btn.setAttribute("aria-pressed", String(active));
+        });
+    });
+
+    drawer.querySelectorAll("[data-card-toggle]").forEach((input) => {
+        const cardId = input.dataset.cardToggle;
+        input.checked = !uiPrefs.hidden.includes(cardId);
+    });
+}
+
+// ============================================================
+// Layout Interactivo con Animación FLIP
+// ============================================================
 
 function obtenerOrdenEfectivo() {
     const pinnedOrdered = uiPrefs.order.filter((id) => uiPrefs.pinned.includes(id));
@@ -96,20 +260,38 @@ function obtenerOrdenEfectivo() {
     return [...pinnedOrdered, ...regularOrdered];
 }
 
-function aplicarLayout() {
+function aplicarLayout(opciones = {}) {
+    const animate = Boolean(opciones.animate) && !motionReducidoActivo();
     const grid = document.getElementById("dashboard-grid");
     if (!grid) return;
 
+    const cards = Array.from(grid.querySelectorAll(".card"));
+    const prevRects = new Map();
+
+    if (animate) {
+        cards.forEach((card) => {
+            if (!card.classList.contains("is-hidden")) {
+                prevRects.set(card, card.getBoundingClientRect());
+            }
+        });
+    }
+
     const effectiveOrder = obtenerOrdenEfectivo();
+    let visibleCount = 0;
+
     effectiveOrder.forEach((id) => {
         const card = grid.querySelector(`.card[data-card-id="${id}"]`);
         if (!card) return;
 
         const isPinned = uiPrefs.pinned.includes(id);
         const isCollapsed = uiPrefs.collapsed.includes(id);
+        const isHidden = uiPrefs.hidden.includes(id);
+
+        if (!isHidden) visibleCount += 1;
 
         card.classList.toggle("is-pinned", isPinned);
         card.classList.toggle("is-collapsed", isCollapsed);
+        card.classList.toggle("is-hidden", isHidden);
 
         const pinBtn = card.querySelector('[data-action="pin"]');
         if (pinBtn) {
@@ -120,16 +302,52 @@ function aplicarLayout() {
 
         const collapseBtn = card.querySelector('[data-action="collapse"]');
         if (collapseBtn) {
-            collapseBtn.textContent = isCollapsed ? "▸" : "▾";
             collapseBtn.setAttribute("aria-expanded", String(!isCollapsed));
         }
 
         grid.appendChild(card);
     });
+
+    const emptyState = document.getElementById("empty-dashboard");
+    if (emptyState) {
+        grid.appendChild(emptyState);
+        emptyState.classList.toggle("is-visible", visibleCount === 0);
+    }
+
+    if (animate) {
+        cards.forEach((card) => {
+            if (card.classList.contains("is-hidden") || card.classList.contains("is-dragging")) {
+                return;
+            }
+            const prev = prevRects.get(card);
+            if (!prev) return;
+            const next = card.getBoundingClientRect();
+            const dx = prev.left - next.left;
+            const dy = prev.top - next.top;
+            if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) return;
+
+            card.style.transition = "none";
+            card.style.transform = `translate3d(${dx}px, ${dy}px, 0)`;
+
+            requestAnimationFrame(() => {
+                card.getBoundingClientRect();
+                card.style.transition = "transform 0.38s cubic-bezier(0.22, 1, 0.36, 1)";
+                card.style.transform = "";
+
+                const cleanup = () => {
+                    card.style.transition = "";
+                    card.style.transform = "";
+                    card.removeEventListener("transitionend", cleanup);
+                };
+                card.addEventListener("transitionend", cleanup);
+                setTimeout(cleanup, 420);
+            });
+        });
+    }
 }
 
 function moverTarjeta(cardId, direccion) {
-    const effective = obtenerOrdenEfectivo();
+    const effective = obtenerOrdenEfectivo().filter((id) => !uiPrefs.hidden.includes(id));
     const idx = effective.indexOf(cardId);
     if (idx === -1) return;
 
@@ -140,14 +358,13 @@ function moverTarjeta(cardId, direccion) {
     const neighborId = effective[targetIdx];
     const neighborPinned = uiPrefs.pinned.includes(neighborId);
 
-    // Mantiene las fijadas juntas arriba y las no fijadas abajo
     if (isPinned !== neighborPinned) return;
 
     const a = uiPrefs.order.indexOf(cardId);
     const b = uiPrefs.order.indexOf(neighborId);
     if (a !== -1 && b !== -1) {
         [uiPrefs.order[a], uiPrefs.order[b]] = [uiPrefs.order[b], uiPrefs.order[a]];
-        aplicarLayout();
+        aplicarLayout({ animate: true });
         guardarPrefs(true);
     }
 }
@@ -158,7 +375,6 @@ function intercambiarTarjetas(dragId, targetId) {
     const dragPinned = uiPrefs.pinned.includes(dragId);
     const targetPinned = uiPrefs.pinned.includes(targetId);
 
-    // Si arrastras una tarjeta sobre una zona fijada/no-fijada, adopta ese grupo
     if (dragPinned !== targetPinned) {
         if (targetPinned) {
             if (!uiPrefs.pinned.includes(dragId)) uiPrefs.pinned.push(dragId);
@@ -173,7 +389,7 @@ function intercambiarTarjetas(dragId, targetId) {
 
     uiPrefs.order.splice(fromIdx, 1);
     uiPrefs.order.splice(toIdx, 0, dragId);
-    aplicarLayout();
+    aplicarLayout({ animate: true });
 }
 
 function inicializarArrastreTarjetas() {
@@ -236,6 +452,7 @@ function inicializarArrastreTarjetas() {
             draggingCard = null;
             if (changed) {
                 guardarPrefs(true);
+                mostrarToast("Orden guardado");
             }
         };
 
@@ -244,8 +461,11 @@ function inicializarArrastreTarjetas() {
     });
 }
 
+// ============================================================
+// Controles de Interfaz, Drawer de Personalización y Modal
+// ============================================================
+
 function inicializarControlesInterfaz() {
-    // Controles por tarjeta (subir, bajar, fijar, contraer)
     const grid = document.getElementById("dashboard-grid");
     if (grid) {
         grid.addEventListener("click", (e) => {
@@ -261,44 +481,121 @@ function inicializarControlesInterfaz() {
             } else if (action === "down") {
                 moverTarjeta(id, 1);
             } else if (action === "pin") {
-                if (uiPrefs.pinned.includes(id)) {
+                const pinned = uiPrefs.pinned.includes(id);
+                if (pinned) {
                     uiPrefs.pinned = uiPrefs.pinned.filter((x) => x !== id);
                 } else {
                     uiPrefs.pinned.push(id);
                 }
-                aplicarLayout();
+                aplicarLayout({ animate: true });
                 guardarPrefs(true);
+                mostrarToast(pinned ? "Tarjeta desfijada" : "Tarjeta fijada arriba");
             } else if (action === "collapse") {
                 if (uiPrefs.collapsed.includes(id)) {
                     uiPrefs.collapsed = uiPrefs.collapsed.filter((x) => x !== id);
                 } else {
                     uiPrefs.collapsed.push(id);
                 }
-                aplicarLayout();
+                aplicarLayout({ animate: false });
                 guardarPrefs(true);
             }
         });
     }
 
-    // Botón cambiar tema
+    // Botón rápido de tema en la barra superior
     const btnTheme = document.getElementById("btn-theme-toggle");
     if (btnTheme) {
-        btnTheme.addEventListener("click", () => {
-            const next = uiPrefs.theme === "light" ? "dark" : "light";
-            aplicarTema(next);
+        btnTheme.addEventListener("click", (e) => {
+            const currentResolved = document.documentElement.getAttribute("data-theme") || "dark";
+            const next = currentResolved === "light" ? "dark" : "light";
+            transicionarTema(next, e);
             guardarPrefs(true);
         });
     }
 
-    // Botón restablecer diseño
-    const btnReset = document.getElementById("btn-reset-layout");
-    if (btnReset) {
-        btnReset.addEventListener("click", () => {
-            uiPrefs.order = [...DEFAULT_CARDS];
-            uiPrefs.pinned = [];
-            uiPrefs.collapsed = [];
-            aplicarLayout();
+    // Escuchar cambios de tema del SO cuando el modo es "system"
+    if (systemLightQuery && systemLightQuery.addEventListener) {
+        systemLightQuery.addEventListener("change", () => {
+            if (uiPrefs.theme === "system") {
+                aplicarTema("system");
+            }
+        });
+    }
+
+    // Drawer de Personalización
+    const drawer = document.getElementById("customize-drawer");
+    const backdrop = document.getElementById("customize-backdrop");
+    const btnCustomize = document.getElementById("btn-customize");
+    const btnEmptyCustomize = document.getElementById("btn-empty-customize");
+    const btnCloseCustomize = document.getElementById("btn-close-customize");
+    const btnDoneCustomize = document.getElementById("btn-done-customize");
+    const btnResetAll = document.getElementById("btn-reset-all");
+
+    const abrirDrawer = () => {
+        if (!drawer || !backdrop) return;
+        sincronizarControlesPersonalizacion();
+        drawer.classList.add("is-open");
+        backdrop.classList.add("is-open");
+        if (btnCustomize) btnCustomize.classList.add("is-active");
+    };
+
+    const cerrarDrawer = () => {
+        if (!drawer || !backdrop) return;
+        drawer.classList.remove("is-open");
+        backdrop.classList.remove("is-open");
+        if (btnCustomize) btnCustomize.classList.remove("is-active");
+    };
+
+    if (btnCustomize) btnCustomize.addEventListener("click", abrirDrawer);
+    if (btnEmptyCustomize) btnEmptyCustomize.addEventListener("click", abrirDrawer);
+    if (btnCloseCustomize) btnCloseCustomize.addEventListener("click", cerrarDrawer);
+    if (btnDoneCustomize) btnDoneCustomize.addEventListener("click", cerrarDrawer);
+    if (backdrop) backdrop.addEventListener("click", cerrarDrawer);
+
+    if (drawer) {
+        drawer.addEventListener("click", (e) => {
+            const btn = e.target.closest("[data-pref-value]");
+            if (!btn) return;
+            const group = btn.closest("[data-pref-group]");
+            if (!group) return;
+            const key = group.dataset.prefGroup;
+            const val = btn.dataset.prefValue;
+
+            if (key === "theme") {
+                transicionarTema(val, e);
+                guardarPrefs(true);
+            } else if (key in uiPrefs) {
+                uiPrefs[key] = val;
+                aplicarApariencia();
+                if (key === "columns") {
+                    aplicarLayout({ animate: true });
+                }
+                guardarPrefs(true);
+            }
+        });
+
+        drawer.addEventListener("change", (e) => {
+            const toggle = e.target.closest("[data-card-toggle]");
+            if (!toggle) return;
+            const cardId = toggle.dataset.cardToggle;
+            if (toggle.checked) {
+                uiPrefs.hidden = uiPrefs.hidden.filter((id) => id !== cardId);
+            } else if (!uiPrefs.hidden.includes(cardId)) {
+                uiPrefs.hidden.push(cardId);
+            }
+            aplicarLayout({ animate: true });
             guardarPrefs(true);
+        });
+    }
+
+    if (btnResetAll) {
+        btnResetAll.addEventListener("click", (e) => {
+            uiPrefs = sanitizarPrefs(DEFAULT_PREFS);
+            transicionarTema(uiPrefs.theme, e);
+            aplicarApariencia();
+            aplicarLayout({ animate: true });
+            guardarPrefs(true);
+            mostrarToast("Personalización restablecida");
             const statusDiv = document.getElementById("status");
             if (statusDiv) statusDiv.innerText = "● Diseño restablecido";
         });
@@ -321,9 +618,23 @@ function inicializarControlesInterfaz() {
             if (e.target === modal) cerrarModal();
         });
     }
+
     document.addEventListener("keydown", (e) => {
-        if (e.key === "Escape") cerrarModal();
+        if (e.key === "Escape") {
+            cerrarModal();
+            cerrarDrawer();
+        }
     });
+
+    // Elevación sutil de la topbar al hacer scroll
+    const topbar = document.getElementById("topbar");
+    if (topbar) {
+        const onScroll = () => {
+            topbar.classList.toggle("is-scrolled", window.scrollY > 8);
+        };
+        window.addEventListener("scroll", onScroll, { passive: true });
+        onScroll();
+    }
 }
 
 function sincronizarPrefsDesdeServidor() {
@@ -332,11 +643,11 @@ function sincronizarPrefsDesdeServidor() {
         .then((data) => {
             if (!data || data.status !== "ok" || !data.prefs) return;
             const localExistia = Boolean(localStorage.getItem(STORAGE_KEY_PREFS));
-            // Si este navegador no tenía preferencias propias, hereda las guardadas en el PC
             if (!localExistia) {
                 uiPrefs = sanitizarPrefs(data.prefs);
                 aplicarTema(uiPrefs.theme);
-                aplicarLayout();
+                aplicarApariencia();
+                aplicarLayout({ animate: false });
                 guardarPrefs(false);
             }
         })
@@ -357,19 +668,21 @@ function enviar(ruta) {
         .then((res) => {
             if (res.status === 401) {
                 window.location.href = "/login";
-                return;
+                return null;
             }
             return res.json();
         })
         .then((data) => {
-            if (data && statusDiv) {
-                statusDiv.innerText = "● " + (data.detalle || data.status || "Completado");
-            }
+            if (!data) return;
+            const msg = data.detalle || data.status || "Completado";
+            if (statusDiv) statusDiv.innerText = "● " + msg;
+            mostrarToast(msg, data.status === "error");
         })
         .catch(() => {
             if (statusDiv) {
                 statusDiv.innerText = "● Error de conexión con el host";
             }
+            mostrarToast("Error de conexión con el host", true);
         });
 }
 
@@ -377,44 +690,98 @@ function enviar(ruta) {
 // Telemetría en Tiempo Real
 // ============================================================
 
+function actualizarBarra(barEl, valEl, pct) {
+    const num = Math.max(0, Math.min(100, Number(pct) || 0));
+    if (valEl) valEl.textContent = `${num}%`;
+    if (barEl) {
+        barEl.style.width = `${num}%`;
+        barEl.classList.toggle("is-warn", num >= 75 && num < 90);
+        barEl.classList.toggle("is-high", num >= 90);
+    }
+}
+
 function actualizarTelemetria() {
     fetch("/api/telemetria")
         .then((res) => {
-            if (res.status === 401) return;
+            if (res.status === 401) return null;
             return res.json();
         })
         .then((res) => {
             if (res && res.status === "ok") {
                 const d = res.datos;
 
-                const cpuVal = document.getElementById("cpu-val");
-                const cpuBar = document.getElementById("cpu-bar");
+                actualizarBarra(
+                    document.getElementById("cpu-bar"),
+                    document.getElementById("cpu-val"),
+                    d.cpu_percent
+                );
                 const cpuInfo = document.getElementById("cpu-info");
-                if (cpuVal) cpuVal.innerText = d.cpu_percent + "%";
-                if (cpuBar) cpuBar.style.width = d.cpu_percent + "%";
-                if (cpuInfo) cpuInfo.innerText = d.cpu_info ? `(${d.cpu_info})` : "";
+                if (cpuInfo) cpuInfo.textContent = d.cpu_info ? `(${d.cpu_info})` : "";
 
-                const ramVal = document.getElementById("ram-val");
-                const ramBar = document.getElementById("ram-bar");
+                actualizarBarra(
+                    document.getElementById("ram-bar"),
+                    document.getElementById("ram-val"),
+                    d.ram_percent
+                );
                 const ramInfo = document.getElementById("ram-info");
-                if (ramVal) ramVal.innerText = d.ram_percent + "%";
-                if (ramBar) ramBar.style.width = d.ram_percent + "%";
-                if (ramInfo) ramInfo.innerText = d.ram_info;
+                if (ramInfo) ramInfo.textContent = d.ram_info || "";
 
-                const gpuVal = document.getElementById("gpu-val");
-                const gpuBar = document.getElementById("gpu-bar");
+                actualizarBarra(
+                    document.getElementById("gpu-bar"),
+                    document.getElementById("gpu-val"),
+                    d.gpu_percent
+                );
                 const gpuInfo = document.getElementById("gpu-info");
-                if (gpuVal) gpuVal.innerText = d.gpu_percent + "%";
-                if (gpuBar) gpuBar.style.width = d.gpu_percent + "%";
-                if (gpuInfo) gpuInfo.innerText = d.gpu_info;
+                if (gpuInfo) gpuInfo.textContent = d.gpu_info || "";
             }
         })
         .catch(() => {});
 }
 
 // ============================================================
-// Gestor de Procesos
+// Gestor de Procesos (Actualización in-place sin parpadeo)
 // ============================================================
+
+function crearElementoProceso(proc) {
+    const item = document.createElement("div");
+    item.className = "process-item";
+    item.dataset.procKey = proc.nombre;
+
+    const info = document.createElement("div");
+    info.className = "process-info";
+
+    const nameSpan = document.createElement("span");
+    nameSpan.className = "process-name";
+
+    const statsSpan = document.createElement("span");
+    statsSpan.className = "process-stats";
+
+    info.appendChild(nameSpan);
+    info.appendChild(statsSpan);
+    item.appendChild(info);
+
+    if (!proc.protegido) {
+        const killBtn = document.createElement("button");
+        killBtn.type = "button";
+        killBtn.className = "btn-kill";
+        killBtn.textContent = "Cerrar";
+        killBtn.addEventListener("click", () => matarProceso(proc.nombre));
+        item.appendChild(killBtn);
+    }
+
+    return item;
+}
+
+function actualizarContenidoProceso(item, proc) {
+    const badgeInstancias = proc.instancias > 1 ? ` (${proc.instancias})` : "";
+    const nameEl = item.querySelector(".process-name");
+    const statsEl = item.querySelector(".process-stats");
+    const nextName = `${proc.nombre}${badgeInstancias}`;
+    const nextStats = `RAM: ${proc.ram_mb} MB | CPU: ${proc.cpu_pct}%`;
+
+    if (nameEl && nameEl.textContent !== nextName) nameEl.textContent = nextName;
+    if (statsEl && statsEl.textContent !== nextStats) statsEl.textContent = nextStats;
+}
 
 async function actualizarProcesos() {
     const contenedor = document.getElementById("lista-procesos");
@@ -427,39 +794,33 @@ async function actualizarProcesos() {
         if (respuesta.status === 401) return;
         const data = await respuesta.json();
 
-        if (data.status === "ok") {
-            contenedor.innerHTML = "";
-            data.procesos.forEach((proc) => {
-                const item = document.createElement("div");
-                item.className = "process-item";
+        if (data.status === "ok" && Array.isArray(data.procesos)) {
+            const existingMap = new Map();
+            contenedor.querySelectorAll(".process-item[data-proc-key]").forEach((el) => {
+                existingMap.set(el.dataset.procKey, el);
+            });
 
-                const badgeInstancias = proc.instancias > 1 ? ` (${proc.instancias})` : "";
+            // Limpia el texto inicial "Cargando procesos..."
+            const emptyMsg = contenedor.querySelector(".process-empty");
+            if (emptyMsg && data.procesos.length > 0) emptyMsg.remove();
 
-                const info = document.createElement("div");
-                info.className = "process-info";
-
-                const nameSpan = document.createElement("span");
-                nameSpan.className = "process-name";
-                nameSpan.textContent = `${proc.nombre}${badgeInstancias}`;
-
-                const statsSpan = document.createElement("span");
-                statsSpan.className = "process-stats";
-                statsSpan.textContent = `RAM: ${proc.ram_mb} MB | CPU: ${proc.cpu_pct}%`;
-
-                info.appendChild(nameSpan);
-                info.appendChild(statsSpan);
-                item.appendChild(info);
-
-                if (!proc.protegido) {
-                    const killBtn = document.createElement("button");
-                    killBtn.type = "button";
-                    killBtn.className = "btn-kill";
-                    killBtn.textContent = "Cerrar";
-                    killBtn.addEventListener("click", () => matarProceso(proc.nombre));
-                    item.appendChild(killBtn);
+            const activeKeys = new Set();
+            data.procesos.forEach((proc, idx) => {
+                activeKeys.add(proc.nombre);
+                let item = existingMap.get(proc.nombre);
+                if (!item) {
+                    item = crearElementoProceso(proc);
                 }
+                actualizarContenidoProceso(item, proc);
 
-                contenedor.appendChild(item);
+                const currentAtIdx = contenedor.children[idx];
+                if (currentAtIdx !== item) {
+                    contenedor.insertBefore(item, currentAtIdx || null);
+                }
+            });
+
+            existingMap.forEach((el, key) => {
+                if (!activeKeys.has(key)) el.remove();
             });
         }
     } catch (e) {
@@ -478,9 +839,10 @@ async function matarProceso(nombre) {
         }
         const data = await res.json();
         if (data.status === "ok") {
+            mostrarToast(`Proceso ${nombre} cerrado`);
             actualizarProcesos();
         } else {
-            alert(data.detalle || "No se pudo finalizar el proceso.");
+            mostrarToast(data.detalle || "No se pudo finalizar el proceso.", true);
         }
     } catch (e) {
         actualizarProcesos();
@@ -494,7 +856,8 @@ async function matarProceso(nombre) {
 document.addEventListener("DOMContentLoaded", () => {
     cargarPrefsLocales();
     aplicarTema(uiPrefs.theme);
-    aplicarLayout();
+    aplicarApariencia();
+    aplicarLayout({ animate: false });
     inicializarControlesInterfaz();
     inicializarArrastreTarjetas();
     sincronizarPrefsDesdeServidor();
@@ -513,7 +876,7 @@ document.addEventListener("DOMContentLoaded", () => {
     if (btnToggle) {
         btnToggle.addEventListener("click", () => {
             procesosExpandidos = !procesosExpandidos;
-            btnToggle.innerText = procesosExpandidos ? "Ver menos (Top 3) ▲" : "Ver más (Top 10) ▼";
+            btnToggle.textContent = procesosExpandidos ? "Ver menos (Top 3) ▴" : "Ver más (Top 10) ▾";
             actualizarProcesos();
         });
     }

@@ -261,12 +261,38 @@ def logout():
     return redirect(url_for('login'))
 
 VALID_UI_CARDS = ("telemetry", "media", "processes", "system")
+VALID_UI_THEMES = ("dark", "light", "system")
+VALID_UI_ACCENTS = ("cyan", "violet", "emerald", "amber", "rose")
+VALID_UI_DENSITIES = ("compact", "comfortable", "spacious")
+VALID_UI_GLASS = ("subtle", "balanced", "vivid")
+VALID_UI_COLUMNS = ("auto", "1", "2", "3")
+VALID_UI_MOTION = ("smooth", "reduced")
 
 def _sanitizar_ui_prefs(raw):
     raw = raw if isinstance(raw, dict) else {}
     theme = raw.get("theme", "dark")
-    if theme not in ("dark", "light"):
+    if theme not in VALID_UI_THEMES:
         theme = "dark"
+
+    accent = raw.get("accent", "cyan")
+    if accent not in VALID_UI_ACCENTS:
+        accent = "cyan"
+
+    density = raw.get("density", "comfortable")
+    if density not in VALID_UI_DENSITIES:
+        density = "comfortable"
+
+    glass = raw.get("glass", "balanced")
+    if glass not in VALID_UI_GLASS:
+        glass = "balanced"
+
+    columns = str(raw.get("columns", "auto"))
+    if columns not in VALID_UI_COLUMNS:
+        columns = "auto"
+
+    motion = raw.get("motion", "smooth")
+    if motion not in VALID_UI_MOTION:
+        motion = "smooth"
 
     def _limpiar_lista(val, completar=False):
         out = []
@@ -282,9 +308,15 @@ def _sanitizar_ui_prefs(raw):
 
     return {
         "theme": theme,
+        "accent": accent,
+        "density": density,
+        "glass": glass,
+        "columns": columns,
+        "motion": motion,
         "order": _limpiar_lista(raw.get("order"), completar=True),
         "pinned": _limpiar_lista(raw.get("pinned"), completar=False),
         "collapsed": _limpiar_lista(raw.get("collapsed"), completar=False),
+        "hidden": _limpiar_lista(raw.get("hidden"), completar=False),
     }
 
 DESKTOP_UI_TOKEN = secrets.token_urlsafe(24)
