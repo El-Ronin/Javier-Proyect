@@ -402,6 +402,59 @@ html, body {
     border-color: var(--accent);
 }
 
+/* ---- Link Permanente + QR ---- */
+.portal-body {
+    display: flex;
+    gap: 14px;
+    align-items: flex-start;
+}
+
+.portal-qr {
+    flex: 0 0 auto;
+    width: 118px;
+    height: 118px;
+    padding: 5px;
+    border-radius: 11px;
+    background: #ffffff;
+    border: 1px solid var(--border-strong);
+    box-shadow: var(--shadow);
+    transition: opacity 0.3s var(--ease), transform 0.3s var(--ease);
+}
+
+.portal-qr img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    image-rendering: pixelated;
+    -webkit-user-drag: none;
+}
+
+.portal-qr.is-empty {
+    opacity: 0.18;
+    filter: grayscale(1);
+}
+
+.portal-qr.is-empty img {
+    visibility: hidden;
+}
+
+.portal-info {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.portal-info .url-field {
+    margin-bottom: 6px;
+}
+
+.portal-detail {
+    font-size: 0.72rem;
+    line-height: 1.35;
+    color: var(--text-sec);
+    margin-bottom: 8px;
+    min-height: 2em;
+}
+
 .btn-row {
     display: flex;
     align-items: center;

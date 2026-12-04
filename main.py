@@ -11,7 +11,8 @@ from plugins.system import apagar_equipo, reiniciar_equipo, suspender_equipo, bl
 from plugins.media import ajustar_volumen, alternar_reproduccion, cambiar_pista
 from plugins.telemetry import obtener_estado_sistema
 from runtime_paths import get_bundle_dir, get_config_file, get_example_config_file
-from version import APP_VERSION
+from plugins.portal import generate_key, is_valid_key
+from version import APP_VERSION, PORTAL_ORIGIN
 
 BUNDLE_DIR = get_bundle_dir()
 RUTA_CONFIG = get_config_file()
@@ -113,6 +114,33 @@ def actualizar_config_tunel(activo):
         config["tunel"] = {"activo": True, "token": "", "dominio_fijo": ""}
     config["tunel"]["activo"] = bool(activo)
     guardar_configuracion(config)
+
+def obtener_config_portal():
+    """Devuelve {'activo', 'llave'}; genera y persiste la llave la primera vez."""
+    global config
+    portal_cfg = config.get("portal")
+    if not isinstance(portal_cfg, dict):
+        portal_cfg = {}
+    llave = portal_cfg.get("llave")
+    if not is_valid_key(llave):
+        llave = generate_key()
+        config["portal"] = {"activo": bool(portal_cfg.get("activo", True)), "llave": llave}
+        guardar_configuracion(config)
+    return {"activo": bool(portal_cfg.get("activo", True)), "llave": llave}
+
+def actualizar_config_portal(activo):
+    global config
+    actual = obtener_config_portal()
+    config["portal"] = {"activo": bool(activo), "llave": actual["llave"]}
+    guardar_configuracion(config)
+
+def regenerar_llave_portal():
+    global config
+    actual = obtener_config_portal()
+    nueva = generate_key()
+    config["portal"] = {"activo": actual["activo"], "llave": nueva}
+    guardar_configuracion(config)
+    return nueva
 
 def obtener_tema_ui():
     ui_cfg = config.get("ui")
@@ -343,6 +371,16 @@ def panel_control():
 @app.route('/api/ping')
 def ruta_ping():
     return jsonify({"app": "JAVIER", "status": "ok", "version": APP_VERSION})
+
+@app.after_request
+def cors_ping_portal(respuesta):
+    # Solo /api/ping (sin datos sensibles) es legible desde el portal de GitHub Pages,
+    # para que verifique que el túnel realmente responde antes de redirigir.
+    if request.path == "/api/ping" and request.headers.get("Origin") == PORTAL_ORIGIN:
+        respuesta.headers["Access-Control-Allow-Origin"] = PORTAL_ORIGIN
+        respuesta.headers["Vary"] = "Origin"
+        respuesta.headers["Cache-Control"] = "no-store"
+    return respuesta
 
 @app.route('/api/ui-prefs', methods=['GET', 'POST'])
 @requerir_login

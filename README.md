@@ -16,6 +16,9 @@ Puedes usar **J.A.V.I.E.R.** sin necesidad de instalar Python mediante cualquier
 > **Nota sobre Windows SmartScreen:** Al ser un proyecto de código abierto sin certificado comercial de pago, la primera vez que abras un `.exe` descargado, Windows puede mostrar una advertencia. Haz clic en **"Más información"** → **"Ejecutar de todas formas"**.
 
 ### Bandeja del Sistema, Acceso Global, PIN Inicial y Auto-Actualización
+- **Link Permanente Global (portal en GitHub Pages):** El link de Cloudflare cambia cada vez que se reinicia el túnel; por eso J.A.V.I.E.R. te da un link que **nunca cambia**: `https://el-ronin.github.io/Javier-Proyect/#<llave>`. Al arrancar (y cada vez que el túnel obtiene una URL nueva) la app publica la dirección actual **cifrada con AES-256-GCM**; el portal la descifra en tu navegador, muestra una **pantalla de espera en vivo** si tu PC aún no está lista y te redirige al panel en cuanto responde. Cópialo o escanea su **código QR** desde la ventana de estado o el menú de la bandeja (*Copiar Link Permanente*).
+  - **Privacidad:** la llave (128 bits, generada al azar en tu PC y guardada en `config["portal"]["llave"]`) va en el fragmento `#`, que los navegadores nunca envían a ningún servidor. El relay (`ntfy.sh`, tema anónimo derivado de la llave) y GitHub Pages solo ven texto cifrado. Aun así, quien tenga el link llega a la pantalla de login, así que trátalo como una dirección privada; si se filtra, usa *Avanzado → Regenerar llave*.
+  - **Activar el portal (una sola vez, dueño del repo):** en GitHub → *Settings → Pages → Build and deployment → Source: **GitHub Actions***. El workflow `.github/workflows/pages.yml` publica la carpeta `docs/` en cada push a `main`.
 - **Acceso Global fuera de la red local (Cloudflare HTTPS):** Al configurar tu contraseña inicial, J.A.V.I.E.R. descarga automáticamente el motor oficial de Cloudflare Tunnel (`cloudflared`) y crea un túnel HTTPS cifrado sin necesidad de abrir puertos en el router ni lidiar con CGNAT. Desde la ventana de estado o el icono de la bandeja puedes copiar, abrir o regenerar tu link público (`https://*.trycloudflare.com`).
 - **Seguridad para exposición en Internet:** El asistente inicial `/setup` bloquea peticiones externas provenientes del túnel (`403`) para que solo se configure localmente, y el formulario `/login` incluye bloqueo temporal por fuerza bruta (máximo 5 intentos fallidos por IP cada 5 minutos).
 - **Icono en la bandeja del sistema (junto al reloj):** Permite abrir el panel web, copiar la URL global HTTPS o LAN para conectar tu móvil, activar o desactivar el acceso global y el inicio con Windows, revisar logs y buscar actualizaciones.
@@ -60,6 +63,13 @@ Puedes abrir `javier.bat` con doble clic para usar el menú interactivo o ejecut
 ```
 
 ## Changelog
+
+### v0.8.7
+- **Link Permanente Global (Opción A)**: Nuevo portal estático en GitHub Pages (`docs/`, `https://el-ronin.github.io/Javier-Proyect/#<llave>`) que descifra en el navegador la URL actual del túnel y redirige al panel solo cuando `/api/ping` confirma que tu PC responde.
+- **Actualización cifrada automática del túnel (`plugins/portal.py`)**: Al arrancar y ante cada URL nueva de Cloudflare, J.A.V.I.E.R. publica la dirección cifrada (AES-256-GCM, llave de 128 bits local) en un tema anónimo del relay; incluye reintentos con espera creciente, latido cada 20 min, aviso de "PC offline" al cerrar y regeneración de llave.
+- **Pantalla de espera en vivo**: El portal usa Server-Sent Events (con respaldo por polling), muestra la última señal de tu PC y se actualiza solo hasta que el túnel esté listo.
+- **Código QR y controles en la ventana de estado**: Nueva tarjeta *Link Permanente* con QR, copiar/abrir, interruptor de activación, estado de publicación en *Avanzado*, regenerar llave con doble confirmación y opción *Copiar Link Permanente* en la bandeja.
+- **Seguridad**: `/api/ping` admite CORS solo desde el origen del portal; el portal solo acepta destinos `https://` sin credenciales y usa una política CSP estricta. Nuevas dependencias: `cryptography` y `segno`. Pruebas de interoperabilidad Python ↔ WebCrypto en `tests/`.
 
 ### v0.8.6
 - **Cambio de Tema con Transición Radial Circular (`View Transitions API`)**: Al alternar entre Modo Oscuro, Modo Claro o Automático (en panel, login y setup), el nuevo tema se expande suavemente desde el botón pulsado, con ícono SVG Sol/Luna animado, fondo ambiental con orbes dinámicos y *cross-fade* fluido de respaldo.

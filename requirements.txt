@@ -6,3 +6,5 @@ setuptools
 wmi
 pywin32
 pywebview
+cryptography
+segno

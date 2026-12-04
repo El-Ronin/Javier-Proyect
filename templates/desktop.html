@@ -85,7 +85,28 @@
                     <button type="button" id="btn-open-setup" class="btn btn-warn">Configurar Contraseña Ahora</button>
                 </div>
 
-                <!-- 3. Acceso Global (Cloudflare HTTPS) -->
+                <!-- 3a. Link Permanente Global (portal GitHub Pages + QR) -->
+                <div class="card" id="portal-card">
+                    <div class="card-head">
+                        <span id="portal-status" class="status-muted">○ LINK PERMANENTE</span>
+                        <button type="button" class="help-dot" data-help="portal" title="Ayuda sobre el Link Permanente">?</button>
+                    </div>
+                    <div class="portal-body">
+                        <div id="portal-qr-wrap" class="portal-qr is-empty" title="Escanéalo con tu celular">
+                            <img id="portal-qr" alt="Código QR del link permanente" draggable="false">
+                        </div>
+                        <div class="portal-info">
+                            <input id="portal-url" class="url-field" type="text" readonly value="Preparando...">
+                            <p id="portal-detail" class="portal-detail">No cambia nunca: guárdalo o escanea el QR.</p>
+                            <div class="btn-row">
+                                <button type="button" id="btn-copy-portal" class="btn btn-primary" disabled>Copiar Link</button>
+                                <button type="button" id="btn-open-portal" class="btn btn-secondary" disabled>Abrir</button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 3b. Acceso Global (Cloudflare HTTPS) -->
                 <div class="card">
                     <div class="card-head">
                         <span id="global-status" class="status-muted">● ACCESO GLOBAL (FUERA DE CASA)</span>
@@ -108,6 +129,17 @@
                         </label>
                         <label class="switch">
                             <input type="checkbox" id="sw-startup">
+                            <span class="switch-track"><span class="switch-thumb"></span></span>
+                        </label>
+                    </div>
+                    <div class="divider"></div>
+                    <div class="switch-row">
+                        <label class="switch-label" for="sw-portal">
+                            <span>Mantener Link Permanente actualizado</span>
+                            <button type="button" class="help-dot" data-help="portal" title="Ayuda">?</button>
+                        </label>
+                        <label class="switch">
+                            <input type="checkbox" id="sw-portal">
                             <span class="switch-track"><span class="switch-thumb"></span></span>
                         </label>
                     </div>
@@ -156,6 +188,26 @@
                     <p id="adv-tunnel-mode" class="card-desc">Modo actual: Cloudflare Quick Tunnel (automático)</p>
                     <div class="btn-row">
                         <button type="button" id="btn-open-data" class="btn btn-secondary">Abrir carpeta de datos</button>
+                    </div>
+                </div>
+
+                <div class="card">
+                    <div class="card-head">
+                        <span class="section-label">LINK PERMANENTE (PORTAL)</span>
+                        <button type="button" class="help-dot" data-help="portal_key" title="Ayuda">?</button>
+                    </div>
+                    <div class="kv-list">
+                        <div class="kv-row">
+                            <span class="kv-key">Estado de publicación</span>
+                            <span id="adv-portal-state" class="kv-val">--</span>
+                        </div>
+                        <div class="kv-row">
+                            <span class="kv-key">Última actualización</span>
+                            <span id="adv-portal-last" class="kv-val">--</span>
+                        </div>
+                    </div>
+                    <div class="btn-row" style="margin-top: 10px;">
+                        <button type="button" id="btn-regen-portal-key" class="btn btn-secondary">Regenerar llave (invalida el link actual)</button>
                     </div>
                 </div>
 

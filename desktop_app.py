@@ -20,6 +20,7 @@ import winerror
 from werkzeug.serving import ThreadedWSGIServer
 
 import main as javier_server
+from plugins.portal import PortalPublisher, build_portal_link, make_qr_data_uri
 from plugins.telemetry import obtener_estado_sistema
 from plugins.tunnel import CloudflareTunnelManager
 from runtime_paths import (
@@ -44,6 +45,7 @@ CMD_OPEN_LOGS = 1005
 CMD_EXIT = 1006
 CMD_COPY_GLOBAL = 1007
 CMD_TOGGLE_TUNNEL = 1008
+CMD_COPY_PERMANENT = 1009
 
 WM_TRAY_CALLBACK = win32con.WM_USER + 20
 WM_TRAY_BALLOON = win32con.WM_USER + 21
@@ -398,7 +400,10 @@ class TrayIconThread(threading.Thread):
             menu, win32con.MF_STRING, CMD_OPEN_WEB, "Abrir Panel Web"
         )
         win32gui.AppendMenu(
-            menu, win32con.MF_STRING, CMD_COPY_GLOBAL, "Copiar Link Global (HTTPS)"
+            menu, win32con.MF_STRING, CMD_COPY_PERMANENT, "Copiar Link Permanente"
+        )
+        win32gui.AppendMenu(
+            menu, win32con.MF_STRING, CMD_COPY_GLOBAL, "Copiar Link Temporal (HTTPS)"
         )
         tunnel_flag = win32con.MF_STRING | (
             win32con.MF_CHECKED if self.is_tunnel_enabled_fn() else win32con.MF_UNCHECKED
@@ -438,6 +443,8 @@ class TrayIconThread(threading.Thread):
             self.ui_queue.put(("open_web", None))
         elif cmd_id == CMD_COPY_GLOBAL:
             self.ui_queue.put(("copy_global", None))
+        elif cmd_id == CMD_COPY_PERMANENT:
+            self.ui_queue.put(("copy_permanent", None))
         elif cmd_id == CMD_TOGGLE_TUNNEL:
             self.ui_queue.put(("toggle_tunnel", None))
         elif cmd_id == CMD_CHECK_UPDATES:
@@ -518,6 +525,14 @@ class DesktopJSAPI:
 
     def regen_tunnel(self) -> dict:
         self._app.regen_tunnel()
+        return {"ok": True}
+
+    def set_portal(self, enabled: bool) -> dict:
+        self._app.set_portal_enabled(bool(enabled))
+        return {"ok": True}
+
+    def regen_portal_key(self) -> dict:
+        self._app.regen_portal_key()
         return {"ok": True}
 
     def open_url(self, url: str) -> dict:
@@ -620,6 +635,15 @@ class JavierDesktopApp:
         self.tunnel = CloudflareTunnelManager(self.logger)
         self._tunnel_enabled = javier_server.obtener_config_tunel().get("activo", True)
 
+        # Link Permanente Global: publica (cifrada) cada URL nueva del túnel en el portal.
+        self.portal = PortalPublisher(self.logger)
+        portal_cfg = javier_server.obtener_config_portal()
+        self._portal_enabled = bool(portal_cfg["activo"])
+        self.portal.configure(portal_cfg["llave"], self._portal_enabled)
+        self.tunnel.on_url_change = self.portal.set_url
+        self.portal.start()
+        self._qr_cache = (None, None)
+
         self.tray = TrayIconThread(
             self.ui_queue,
             self.logger,
@@ -688,6 +712,38 @@ class JavierDesktopApp:
         javier_server.actualizar_config_tunel(True)
         threading.Thread(target=self._restart_tunnel, daemon=True).start()
 
+    def set_portal_enabled(self, activar: bool):
+        self._portal_enabled = bool(activar)
+        javier_server.actualizar_config_portal(self._portal_enabled)
+        cfg = javier_server.obtener_config_portal()
+        if self._portal_enabled:
+            self.portal.configure(cfg["llave"], True)
+            st = self.tunnel.get_state()
+            if st.get("status") == "online":
+                self.portal.set_url(st.get("public_url"))
+        else:
+            # Avisa al portal (cifrado) de que ya no hay link vigente y deja de publicar.
+            self.portal.configure(cfg["llave"], False)
+
+    def regen_portal_key(self):
+        nueva = javier_server.regenerar_llave_portal()
+        self.portal.rotate_key(nueva)
+        self._portal_enabled = bool(javier_server.obtener_config_portal()["activo"])
+        self.portal.configure(nueva, self._portal_enabled)
+        st = self.tunnel.get_state()
+        if self._portal_enabled and st.get("status") == "online":
+            self.portal.set_url(st.get("public_url"))
+
+    def _portal_link(self) -> str:
+        return build_portal_link(javier_server.obtener_config_portal()["llave"])
+
+    def _portal_qr(self, link: str):
+        cached_link, cached_qr = self._qr_cache
+        if cached_link != link:
+            cached_qr = make_qr_data_uri(link)
+            self._qr_cache = (link, cached_qr)
+        return cached_qr
+
     def build_state_snapshot(self) -> dict:
         ip_lan = obtener_ip_local()
         tun_cfg = javier_server.obtener_config_tunel()
@@ -699,6 +755,14 @@ class JavierDesktopApp:
         with self._lock:
             telemetry = dict(self._latest_telemetry)
             upd = dict(self._update_ui)
+
+        portal_link = self._portal_link()
+        portal = {
+            "enabled": bool(self._portal_enabled),
+            "link": portal_link,
+            "qr": self._portal_qr(portal_link),
+            "state": self.portal.get_state(),
+        }
 
         return {
             "version": APP_VERSION,
@@ -714,6 +778,7 @@ class JavierDesktopApp:
             "tunnel_enabled": bool(self._tunnel_enabled),
             "tunnel_mode": modo_tunel,
             "tunnel": self.tunnel.get_state(),
+            "portal": portal,
             "telemetry": telemetry,
             "update": upd,
         }
@@ -888,6 +953,16 @@ class JavierDesktopApp:
                         self.tray.show_balloon(APP_NAME, f"Link global copiado:\n{url}")
                     else:
                         self.tray.show_balloon(APP_NAME, f"Acceso global: {st.get('detail', 'No disponible')}")
+                elif action == "copy_permanent":
+                    if javier_server.sistema_configurado():
+                        link = self._portal_link()
+                        copiar_portapapeles(link)
+                        self.tray.show_balloon(APP_NAME, f"Link permanente copiado:\n{link}")
+                    else:
+                        self.tray.show_balloon(
+                            APP_NAME,
+                            "Configura tu contraseña inicial para usar el link permanente.",
+                        )
                 elif action == "toggle_tunnel":
                     self.toggle_tunnel(not self._tunnel_enabled, notify=True)
                 elif action == "manual_update_check":
@@ -927,6 +1002,10 @@ class JavierDesktopApp:
             return
         self._shutting_down = True
         self.logger.info("Deteniendo %s...", APP_NAME)
+        try:
+            self.portal.stop()  # avisa (cifrado) que la PC quedó offline
+        except Exception:
+            pass
         try:
             self.tunnel.stop()
         except Exception:

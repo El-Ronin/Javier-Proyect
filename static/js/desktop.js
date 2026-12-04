@@ -22,6 +22,14 @@ const HELP_CONTENT = {
     custom_tunnel: {
         title: "Túnel Rápido vs Dominio Fijo",
         body: "Por defecto J.A.V.I.E.R. usa Cloudflare Quick Tunnel (sin cuenta ni registro).\n\nUsuarios avanzados con dominio propio en Cloudflare Zero Trust pueden pegar su 'token' y 'dominio_fijo' en config/settings.json para mantener una URL fija permanente."
+    },
+    portal: {
+        title: "Link Permanente Global",
+        body: "Este link NO cambia nunca, aunque el túnel de Cloudflare genere una dirección nueva cada vez que enciendes tu PC.\n\nAl arrancar, J.A.V.I.E.R. publica la dirección actual del túnel CIFRADA (AES-256-GCM). El portal la descifra en tu navegador con la llave que va después del '#', espera en vivo si tu PC aún no está lista y te redirige al panel.\n\nEscanea el QR con tu celular o guárdalo en favoritos. Quien tenga el link podrá llegar a la pantalla de login, así que compártelo solo con quien confíes."
+    },
+    portal_key: {
+        title: "Llave del Link Permanente",
+        body: "La llave es el texto que sigue al '#' del link y solo existe en tu PC y en tus dispositivos. Si crees que el link se filtró, regenera la llave: el link anterior deja de funcionar al instante y se crea uno nuevo (tendrás que volver a guardarlo)."
     }
 };
 
@@ -155,9 +163,13 @@ function renderState(s) {
         btnRegen.disabled = true;
     }
 
+    // Link permanente (portal)
+    renderPortal(s);
+
     // Switches
     document.getElementById("sw-startup").checked = Boolean(s.startup_enabled);
     document.getElementById("sw-tunnel").checked = Boolean(s.tunnel_enabled);
+    document.getElementById("sw-portal").checked = Boolean(s.portal && s.portal.enabled);
 
     // Pestaña Avanzado
     document.getElementById("adv-local-url").textContent = s.local_url;
@@ -169,6 +181,76 @@ function renderState(s) {
 
     // Modal de actualización
     renderUpdateModal(s.update);
+}
+
+function formatAgo(epochSeconds) {
+    if (!epochSeconds) return "Aún no publicado";
+    const diff = Math.max(0, Math.floor(Date.now() / 1000 - epochSeconds));
+    if (diff < 60) return "hace instantes";
+    if (diff < 3600) return `hace ${Math.floor(diff / 60)} min`;
+    return `hace ${Math.floor(diff / 3600)} h`;
+}
+
+function renderPortal(s) {
+    const p = s.portal || {};
+    const st = p.state || {};
+    const tun = s.tunnel || {};
+    const status = document.getElementById("portal-status");
+    const urlField = document.getElementById("portal-url");
+    const detail = document.getElementById("portal-detail");
+    const qrWrap = document.getElementById("portal-qr-wrap");
+    const qrImg = document.getElementById("portal-qr");
+    const btnCopy = document.getElementById("btn-copy-portal");
+    const btnOpen = document.getElementById("btn-open-portal");
+
+    const usable = Boolean(s.configured && p.enabled && p.link);
+    status.className = "";
+
+    if (!s.configured) {
+        status.classList.add("status-warn");
+        status.textContent = "⚠ LINK PERMANENTE EN ESPERA";
+        urlField.value = "Configura tu contraseña inicial para activarlo";
+        detail.textContent = "Se generará tu link y código QR al terminar la configuración.";
+    } else if (!p.enabled) {
+        status.classList.add("status-muted");
+        status.textContent = "○ LINK PERMANENTE DESACTIVADO";
+        urlField.value = "Actívalo con el interruptor inferior";
+        detail.textContent = "Mientras esté desactivado, el portal no recibe la dirección de tu PC.";
+    } else if (st.status === "published" && tun.status === "online") {
+        status.classList.add("status-online");
+        status.textContent = "● LINK PERMANENTE ACTIVO";
+        urlField.value = p.link;
+        detail.textContent = "Siempre lleva a tu PC. Guárdalo o escanea el QR con tu celular.";
+    } else if (st.status === "error") {
+        status.classList.add("status-err");
+        status.textContent = "✕ SIN CONEXIÓN CON EL PORTAL";
+        urlField.value = p.link;
+        detail.textContent = `${st.detail || "Reintentando..."} El link funciona, pero mostrará "esperando" hasta que se actualice.`;
+    } else {
+        status.classList.add("status-warn");
+        status.textContent = "⟳ ACTUALIZANDO LINK PERMANENTE...";
+        urlField.value = p.link;
+        detail.textContent = tun.status === "online"
+            ? (st.detail || "Publicando la dirección cifrada...")
+            : "El portal mostrará la pantalla de espera hasta que el túnel esté listo.";
+    }
+
+    btnCopy.disabled = !usable;
+    btnOpen.disabled = !usable;
+
+    const qr = usable ? p.qr : null;
+    qrWrap.classList.toggle("is-empty", !qr);
+    if (qr && qrImg.dataset.src !== qr) {
+        qrImg.dataset.src = qr;
+        qrImg.src = qr;
+    }
+
+    // Pestaña Avanzado
+    const advState = document.getElementById("adv-portal-state");
+    if (advState) {
+        advState.textContent = !p.enabled ? "Desactivado" : (st.detail || "--");
+        document.getElementById("adv-portal-last").textContent = formatAgo(st.last_publish);
+    }
 }
 
 function renderUpdateModal(upd) {
@@ -261,6 +343,41 @@ function bindEvents() {
     document.getElementById("btn-adv-regen").addEventListener("click", async () => {
         await api()?.regen_tunnel();
         showToast("⟳ Regenerando túnel Cloudflare...");
+    });
+
+    // Link permanente
+    document.getElementById("btn-copy-portal").addEventListener("click", async () => {
+        const link = currentState?.portal?.link;
+        if (!link) return;
+        await api()?.copy_text(link);
+        showToast("✓ Link permanente copiado");
+    });
+    document.getElementById("btn-open-portal").addEventListener("click", () => {
+        const link = currentState?.portal?.link;
+        if (link) api()?.open_url(link);
+    });
+    document.getElementById("sw-portal").addEventListener("change", async (e) => {
+        await api()?.set_portal(e.target.checked);
+        showToast(e.target.checked ? "✓ Link permanente activado" : "Link permanente desactivado");
+    });
+
+    const btnRegenKey = document.getElementById("btn-regen-portal-key");
+    const regenLabel = btnRegenKey.textContent;
+    let regenArmed = null;
+    btnRegenKey.addEventListener("click", async () => {
+        if (!regenArmed) {
+            btnRegenKey.textContent = "¿Seguro? Pulsa otra vez para confirmar";
+            regenArmed = setTimeout(() => {
+                regenArmed = null;
+                btnRegenKey.textContent = regenLabel;
+            }, 4000);
+            return;
+        }
+        clearTimeout(regenArmed);
+        regenArmed = null;
+        btnRegenKey.textContent = regenLabel;
+        await api()?.regen_portal_key();
+        showToast("⟳ Llave regenerada: el link anterior ya no funciona");
     });
 
     // Switches

@@ -9,6 +9,10 @@
         "token": "",
         "dominio_fijo": ""
     },
+    "portal": {
+        "activo": true,
+        "llave": ""
+    },
     "ui": {
         "theme": "dark",
         "order": [

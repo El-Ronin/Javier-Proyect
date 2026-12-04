@@ -44,6 +44,17 @@ class CloudflareTunnelManager:
         self._local_port = 5001
         self._token: str | None = None
         self._custom_hostname: str | None = None
+        # Callback opcional: se invoca con la URL pública nueva (o None al apagar el túnel).
+        self.on_url_change = None
+
+    def _notify_url(self, url: str | None):
+        cb = self.on_url_change
+        if not cb:
+            return
+        try:
+            cb(url)
+        except Exception:
+            self.logger.exception("Error en callback de cambio de URL del túnel")
 
     def get_state(self) -> dict:
         with self._lock:
@@ -202,6 +213,7 @@ class CloudflareTunnelManager:
             detail="Desactivado",
             download_pct=0,
         )
+        self._notify_url(None)
 
     def restart(
         self,
@@ -308,6 +320,7 @@ class CloudflareTunnelManager:
                                     detail="Túnel HTTPS activo",
                                 )
                                 self.logger.info("Túnel Cloudflare con token conectado (%s)", url_val)
+                                self._notify_url(url_val)
                         else:
                             found = extract_tunnel_url(line)
                             if found:
@@ -317,6 +330,7 @@ class CloudflareTunnelManager:
                                     detail="Túnel HTTPS activo",
                                 )
                                 self.logger.info("Acceso global Cloudflare HTTPS activo: %s", found)
+                                self._notify_url(found)
             except Exception as exc:
                 self.logger.warning("Lectura de salida de cloudflared interrumpida: %s", exc)
             finally:

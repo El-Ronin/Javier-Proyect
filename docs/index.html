@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="es" data-state="connecting">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="robots" content="noindex, nofollow">
+    <meta name="referrer" content="no-referrer">
+    <meta name="theme-color" content="#090d14">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src https:; img-src 'self' data:; base-uri 'none'; form-action 'none'">
+    <title>J.A.V.I.E.R. — Acceso Global</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='14' fill='%23090d14' stroke='%2322d3ee' stroke-width='3'/%3E%3Ccircle cx='16' cy='16' r='5' fill='%2322d3ee'/%3E%3C/svg%3E">
+    <style>
+        :root {
+            --bg: #090d14;
+            --bg-2: #0f1624;
+            --card: rgba(18, 26, 42, 0.78);
+            --border: rgba(148, 163, 184, 0.18);
+            --text: #e6edf7;
+            --muted: #8b9ab3;
+            --accent: #22d3ee;
+            --accent-2: #8b5cf6;
+            --ok: #34d399;
+            --warn: #fbbf24;
+            --err: #fb7185;
+        }
+        @media (prefers-color-scheme: light) {
+            :root {
+                --bg: #eaf0f7;
+                --bg-2: #f6f9fd;
+                --card: rgba(255, 255, 255, 0.82);
+                --border: rgba(15, 23, 42, 0.12);
+                --text: #0f172a;
+                --muted: #526079;
+                --accent: #0891b2;
+                --accent-2: #6d28d9;
+                --ok: #059669;
+                --warn: #b45309;
+                --err: #be123c;
+            }
+        }
+        * { box-sizing: border-box; }
+        html, body { height: 100%; margin: 0; }
+        body {
+            font-family: "Segoe UI", system-ui, -apple-system, Roboto, sans-serif;
+            color: var(--text);
+            background:
+                radial-gradient(900px 500px at 15% -10%, rgba(34, 211, 238, 0.14), transparent 60%),
+                radial-gradient(800px 500px at 100% 110%, rgba(139, 92, 246, 0.14), transparent 60%),
+                linear-gradient(180deg, var(--bg), var(--bg-2));
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 20px;
+        }
+        .card {
+            width: 100%;
+            max-width: 440px;
+            padding: 34px 28px 26px;
+            border-radius: 22px;
+            background: var(--card);
+            border: 1px solid var(--border);
+            backdrop-filter: blur(18px);
+            -webkit-backdrop-filter: blur(18px);
+            box-shadow: 0 24px 60px rgba(0, 0, 0, 0.35);
+            text-align: center;
+        }
+        .brand {
+            letter-spacing: 0.32em;
+            font-weight: 700;
+            font-size: 0.85rem;
+            color: var(--accent);
+            margin-bottom: 22px;
+        }
+        .radar {
+            position: relative;
+            width: 132px;
+            height: 132px;
+            margin: 0 auto 22px;
+        }
+        .radar .ring, .radar .core {
+            position: absolute;
+            inset: 0;
+            margin: auto;
+            border-radius: 50%;
+        }
+        .radar .ring {
+            border: 2px solid var(--accent);
+            opacity: 0;
+            animation: pulse 2.6s ease-out infinite;
+        }
+        .radar .ring:nth-child(2) { animation-delay: 0.85s; }
+        .radar .ring:nth-child(3) { animation-delay: 1.7s; }
+        .radar .core {
+            width: 46px;
+            height: 46px;
+            background: radial-gradient(circle at 35% 30%, #67e8f9, var(--accent));
+            box-shadow: 0 0 28px rgba(34, 211, 238, 0.55);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 1.3rem;
+            color: #04222a;
+            font-weight: 700;
+        }
+        @keyframes pulse {
+            0%   { transform: scale(0.35); opacity: 0.85; }
+            100% { transform: scale(1);    opacity: 0; }
+        }
+        html[data-state="found"] .radar .ring { border-color: var(--ok); animation-duration: 1.4s; }
+        html[data-state="found"] .radar .core { background: radial-gradient(circle at 35% 30%, #86efac, var(--ok)); box-shadow: 0 0 28px rgba(52, 211, 153, 0.6); }
+        html[data-state="error"] .radar .ring,
+        html[data-state="form"] .radar .ring { animation: none; opacity: 0; }
+        html[data-state="error"] .radar .core { background: radial-gradient(circle at 35% 30%, #fda4af, var(--err)); box-shadow: 0 0 28px rgba(251, 113, 133, 0.5); }
+        html[data-state="form"] .radar .core { background: radial-gradient(circle at 35% 30%, #c4b5fd, var(--accent-2)); box-shadow: 0 0 28px rgba(139, 92, 246, 0.5); }
+
+        h1 { font-size: 1.3rem; margin: 0 0 8px; }
+        .sub { color: var(--muted); font-size: 0.93rem; line-height: 1.5; margin: 0 0 18px; min-height: 2.8em; }
+        .meta {
+            display: flex; align-items: center; justify-content: center; gap: 8px;
+            font-size: 0.8rem; color: var(--muted); margin-bottom: 4px; min-height: 1.4em;
+        }
+        .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--warn); flex: none; }
+        .dot.live { background: var(--ok); box-shadow: 0 0 8px var(--ok); }
+        .actions { margin-top: 18px; display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }
+        .btn {
+            font: inherit; font-size: 0.9rem; font-weight: 600; cursor: pointer; text-decoration: none;
+            padding: 10px 18px; border-radius: 12px; border: 1px solid var(--border);
+            color: var(--text); background: transparent;
+            transition: transform 0.15s ease, background 0.15s ease;
+        }
+        .btn:hover { transform: translateY(-1px); background: rgba(148, 163, 184, 0.12); }
+        .btn-primary { background: linear-gradient(135deg, var(--accent), var(--accent-2)); border: none; color: #fff; }
+        .btn-primary:hover { background: linear-gradient(135deg, var(--accent), var(--accent-2)); filter: brightness(1.1); }
+        .hidden { display: none !important; }
+        form { margin-top: 6px; }
+        input[type="text"] {
+            width: 100%; font: inherit; font-size: 0.95rem; padding: 12px 14px; border-radius: 12px;
+            border: 1px solid var(--border); background: rgba(0, 0, 0, 0.18); color: var(--text); outline: none;
+            text-align: center; font-family: Consolas, "Cascadia Mono", monospace;
+        }
+        input[type="text"]:focus { border-color: var(--accent); }
+        .err-text { color: var(--err); font-size: 0.82rem; min-height: 1.2em; margin-top: 8px; }
+        .foot { margin-top: 22px; font-size: 0.72rem; color: var(--muted); line-height: 1.5; }
+        .foot a { color: var(--accent); text-decoration: none; }
+        @media (prefers-reduced-motion: reduce) {
+            .radar .ring { animation: none; opacity: 0.35; transform: scale(0.8); }
+            .btn { transition: none; }
+        }
+    </style>
+</head>
+<body>
+    <main class="card">
+        <div class="brand">J.A.V.I.E.R.</div>
+
+        <div class="radar" aria-hidden="true">
+            <span class="ring"></span><span class="ring"></span><span class="ring"></span>
+            <span class="core" id="core">⏻</span>
+        </div>
+
+        <h1 id="title" aria-live="polite">Conectando…</h1>
+        <p class="sub" id="sub">Buscando tu PC.</p>
+
+        <div class="meta"><span class="dot" id="live-dot"></span><span id="meta">Iniciando</span></div>
+        <div class="meta" id="seen"></div>
+
+        <form id="key-form" class="hidden" autocomplete="off">
+            <input type="text" id="key-input" placeholder="Pega tu link permanente o tu llave" spellcheck="false" autocapitalize="off" autocorrect="off">
+            <div class="err-text" id="key-error" role="alert"></div>
+            <div class="actions"><button class="btn btn-primary" type="submit">Conectar</button></div>
+        </form>
+
+        <div class="actions">
+            <a class="btn btn-primary hidden" id="btn-open" href="#" rel="noopener noreferrer">Abrir ahora</a>
+            <button class="btn hidden" id="btn-forget" type="button">Olvidar llave en este dispositivo</button>
+        </div>
+
+        <p class="foot">
+            La dirección de tu PC viaja <strong>cifrada</strong> (AES-256-GCM) y solo se descifra en este navegador con la llave que va después del <code>#</code>.<br>
+            <a href="https://github.com/El-Ronin/Javier-Proyect" rel="noopener noreferrer">Proyecto en GitHub</a>
+        </p>
+    </main>
+
+    <script src="portal-core.js"></script>
+    <script src="portal.js"></script>
+</body>
+</html>
