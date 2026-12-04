@@ -57,6 +57,7 @@
             <div class="error-msg" style="margin-bottom: 12px;">{{ error }}</div>
             {% endif %}
             <form method="POST">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                 <input type="text" name="setup_pin" class="pin-input" placeholder="PIN inicial (ej. 9B2F1A)" maxlength="6" autocomplete="off" required autofocus>
 
                 <div class="password-wrapper">

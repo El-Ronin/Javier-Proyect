@@ -3,6 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <meta name="csrf-token" content="{{ csrf_token() }}">
     <title>J.A.V.I.E.R. — Control Remoto</title>
     <script>
         (function () {
@@ -74,7 +75,7 @@
                 </svg>
             </button>
 
-            <button type="button" class="btn-icon btn-icon-danger" onclick="window.location.href='/logout'" title="Cerrar sesión" aria-label="Cerrar sesión">
+            <button type="button" id="btn-logout" class="btn-icon btn-icon-danger" title="Cerrar sesión" aria-label="Cerrar sesión">
                 <svg viewBox="0 0 24 24" aria-hidden="true">
                     <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path>
                     <polyline points="16 17 21 12 16 7"></polyline>

@@ -54,6 +54,7 @@
             <div class="error-msg" style="margin-bottom: 12px;">{{ error }}</div>
             {% endif %}
             <form method="POST">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                 <div class="password-wrapper">
                     <input type="password" id="token-input" name="password" placeholder="Contraseña de acceso..." required autofocus>
                     <button type="button" class="btn-toggle-eye" id="btn-toggle" aria-label="Mostrar u ocultar contraseña">

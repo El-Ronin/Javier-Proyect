@@ -1,10 +1,14 @@
+import hashlib
+import json
 import logging
 import os
 import re
+import secrets
 import shutil
 import subprocess
 import threading
 import time
+import urllib.parse
 import urllib.request
 
 import psutil
@@ -12,11 +16,103 @@ import psutil
 from runtime_paths import get_bin_dir, get_cloudflared_path
 from version import APP_VERSION
 
-CLOUDFLARED_DOWNLOAD_URL = (
-    "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe"
+CLOUDFLARED_API_LATEST = (
+    "https://api.github.com/repos/cloudflare/cloudflared/releases/latest"
+)
+CLOUDFLARED_ASSET_NAME = "cloudflared-windows-amd64.exe"
+CLOUDFLARED_ALLOWED_PREFIX = (
+    "https://github.com/cloudflare/cloudflared/releases/download/"
 )
 TRYCLOUDFLARE_REGEX = re.compile(r"https://([a-zA-Z0-9-]+)\.trycloudflare\.com")
 MIN_BINARY_BYTES = 5 * 1024 * 1024
+
+
+def _extract_cloudflared_release(payload: dict) -> tuple[str, str]:
+    if not isinstance(payload, dict):
+        raise ValueError("Respuesta de release de cloudflared inválida.")
+
+    target_asset = None
+    for asset in payload.get("assets") or []:
+        name = (asset.get("name") or "").strip()
+        if name.lower() == CLOUDFLARED_ASSET_NAME:
+            target_asset = asset
+            break
+
+    if not target_asset:
+        raise ValueError(
+            f"No se encontró el asset {CLOUDFLARED_ASSET_NAME} en la release de cloudflared."
+        )
+
+    download_url = target_asset.get("browser_download_url")
+    if (
+        not isinstance(download_url, str)
+        or not download_url.startswith(CLOUDFLARED_ALLOWED_PREFIX)
+        or "\r" in download_url
+        or "\n" in download_url
+        or ".." in urllib.parse.unquote(urllib.parse.urlparse(download_url).path)
+    ):
+        raise ValueError("URL de descarga de cloudflared no permitida.")
+
+    digest_field = target_asset.get("digest")
+    if isinstance(digest_field, str):
+        m = re.fullmatch(r"sha256:([0-9a-fA-F]{64})", digest_field.strip())
+        if m:
+            return download_url, m.group(1).lower()
+
+    body = payload.get("body") or ""
+    if isinstance(body, str):
+        m = re.search(
+            rf"{re.escape(CLOUDFLARED_ASSET_NAME)}[^\n\r]*?\b([0-9a-fA-F]{{64}})\b",
+            body,
+            re.IGNORECASE,
+        )
+        if m:
+            return download_url, m.group(1).lower()
+
+    raise ValueError(
+        f"No se encontró un hash SHA-256 válido para {CLOUDFLARED_ASSET_NAME}."
+    )
+
+
+def _verify_authenticode_signature(
+    exe_path: str, expected_signer: str = "Cloudflare, Inc."
+) -> None:
+    if os.name != "nt":
+        return
+    if not exe_path or not os.path.isfile(exe_path):
+        raise ValueError("El binario de cloudflared a verificar no existe.")
+
+    powershell_exe = os.path.join(
+        os.environ.get("SystemRoot", r"C:\Windows"),
+        "System32",
+        "WindowsPowerShell",
+        "v1.0",
+        "powershell.exe",
+    )
+    ps_command = (
+        "$s = Get-AuthenticodeSignature -LiteralPath $env:JAVIER_VERIFY_PATH; "
+        "if ($s.Status -eq 'Valid' -and $s.SignerCertificate -and "
+        "$s.SignerCertificate.Subject -like ('*' + $env:JAVIER_VERIFY_SIGNER + '*')) "
+        "{ exit 0 }; exit 1"
+    )
+    env = os.environ.copy()
+    env["JAVIER_VERIFY_PATH"] = os.path.abspath(exe_path)
+    env["JAVIER_VERIFY_SIGNER"] = expected_signer
+
+    proc = subprocess.run(
+        [powershell_exe, "-NoProfile", "-NonInteractive", "-Command", ps_command],
+        env=env,
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        timeout=30,
+        creationflags=subprocess.CREATE_NO_WINDOW,
+    )
+    if proc.returncode != 0:
+        detail = (proc.stderr or proc.stdout or "").strip()
+        raise ValueError(
+            f"Verificación de firma Authenticode fallida para cloudflared ({detail or proc.returncode})."
+        )
 
 
 def extract_tunnel_url(line: str) -> str | None:
@@ -107,48 +203,76 @@ class CloudflareTunnelManager:
             detail="Descargando motor Cloudflare Tunnel...",
             download_pct=0,
         )
-        self.logger.info("Descargando cloudflared desde %s", CLOUDFLARED_DOWNLOAD_URL)
+
+        api_req = urllib.request.Request(
+            CLOUDFLARED_API_LATEST,
+            headers={
+                "User-Agent": f"JAVIER-Tunnel/{APP_VERSION}",
+                "Accept": "application/vnd.github+json",
+            },
+        )
+        with urllib.request.urlopen(api_req, timeout=20) as api_resp:
+            release_payload = json.loads(
+                api_resp.read().decode("utf-8", errors="replace")
+            )
+
+        download_url, expected_sha256 = _extract_cloudflared_release(release_payload)
+        self.logger.info("Descargando cloudflared desde %s", download_url)
 
         req = urllib.request.Request(
-            CLOUDFLARED_DOWNLOAD_URL,
+            download_url,
             headers={"User-Agent": f"JAVIER-Tunnel/{APP_VERSION}"},
         )
         downloaded = 0
-        with urllib.request.urlopen(req, timeout=90) as resp:
-            total = int(resp.headers.get("Content-Length") or 0)
-            with open(part_path, "wb") as out:
-                while True:
-                    chunk = resp.read(65536)
-                    if not chunk:
-                        break
-                    out.write(chunk)
-                    downloaded += len(chunk)
-                    if total > 0:
-                        pct = min(100, int(downloaded * 100 / total))
-                        self._set_state(
-                            detail=f"Descargando Cloudflare Tunnel... {pct}%",
-                            download_pct=pct,
-                        )
-                        if progress_cb:
-                            progress_cb(pct)
+        hasher = hashlib.sha256()
+        try:
+            with urllib.request.urlopen(req, timeout=90) as resp:
+                total = int(resp.headers.get("Content-Length") or 0)
+                with open(part_path, "wb") as out:
+                    while True:
+                        chunk = resp.read(65536)
+                        if not chunk:
+                            break
+                        out.write(chunk)
+                        hasher.update(chunk)
+                        downloaded += len(chunk)
+                        if total > 0:
+                            pct = min(100, int(downloaded * 100 / total))
+                            self._set_state(
+                                detail=f"Descargando Cloudflare Tunnel... {pct}%",
+                                download_pct=pct,
+                            )
+                            if progress_cb:
+                                progress_cb(pct)
 
-        if downloaded <= MIN_BINARY_BYTES:
-            try:
-                os.remove(part_path)
-            except OSError:
-                pass
-            raise IOError("El binario descargado de cloudflared es demasiado pequeño o incompleto.")
+            if downloaded <= MIN_BINARY_BYTES:
+                raise IOError(
+                    "El binario descargado de cloudflared es demasiado pequeño o incompleto."
+                )
 
-        with open(part_path, "rb") as check_f:
-            magic = check_f.read(2)
-        if magic != b"MZ":
-            try:
-                os.remove(part_path)
-            except OSError:
-                pass
-            raise ValueError("El archivo descargado de cloudflared no es un ejecutable válido (MZ).")
+            with open(part_path, "rb") as check_f:
+                magic = check_f.read(2)
+            if magic != b"MZ":
+                raise ValueError(
+                    "El archivo descargado de cloudflared no es un ejecutable válido (MZ)."
+                )
 
-        os.replace(part_path, local_bin)
+            actual_sha256 = hasher.hexdigest().lower()
+            if not secrets.compare_digest(actual_sha256, expected_sha256):
+                raise ValueError(
+                    "Error de integridad SHA-256 al descargar cloudflared."
+                )
+
+            _verify_authenticode_signature(part_path)
+            os.replace(part_path, local_bin)
+        except Exception:
+            if os.path.exists(part_path):
+                try:
+                    os.remove(part_path)
+                except OSError:
+                    pass
+            raise
+
         self.logger.info("cloudflared descargado en %s", local_bin)
         return local_bin
 

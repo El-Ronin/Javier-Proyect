@@ -1,11 +1,13 @@
 import os
-import subprocess
+import re
 import psutil
+
+_NOMBRE_PROCESO_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._-]{0,127}$")
 
 PROCESOS_PROTEGIDOS = {
     "system", "system idle process", "registry", "smss.exe", "csrss.exe",
     "wininit.exe", "services.exe", "lsass.exe", "svchost.exe", "explorer.exe",
-    "dwm.exe", "spoolsv.exe", "fontdrvhost.exe"
+    "dwm.exe", "spoolsv.exe", "fontdrvhost.exe", "winlogon.exe", "lsaiso.exe"
 }
 
 def obtener_top_procesos(ordenar_por="ram", limite=3):
@@ -72,17 +74,78 @@ def obtener_top_procesos(ordenar_por="ram", limite=3):
 
 
 def terminar_proceso_por_nombre(nombre_proceso):
-    if not nombre_proceso or nombre_proceso.lower() in PROCESOS_PROTEGIDOS:
-        return False, f"El proceso '{nombre_proceso}' es crítico del sistema y no puede ser terminado."
+    nombre_clean = nombre_proceso.strip() if isinstance(nombre_proceso, str) else ""
+    if not _NOMBRE_PROCESO_RE.fullmatch(nombre_clean):
+        return False, "Nombre de proceso no válido."
 
-    try:
-        subprocess.run(
-            ["taskkill", "/F", "/IM", nombre_proceso, "/T"],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0,
-            check=False
-        )
-        return True, f"Aplicación '{nombre_proceso}' finalizada correctamente."
-    except Exception as e:
-        return False, f"Error al finalizar '{nombre_proceso}': {str(e)}"
+    if nombre_clean.lower() in PROCESOS_PROTEGIDOS:
+        return False, f"El proceso '{nombre_clean}' es crítico del sistema y no puede ser terminado."
+
+    current_pid = os.getpid()
+    target_name_lower = nombre_clean.lower()
+    targets_by_pid = {}
+
+    for proc in psutil.process_iter(["pid", "name"]):
+        try:
+            if proc.pid == current_pid:
+                continue
+            proc_name = (proc.info.get("name") or "").lower()
+            if proc_name != target_name_lower:
+                continue
+
+            targets_by_pid[proc.pid] = proc
+            try:
+                children = proc.children(recursive=True)
+            except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
+                children = []
+
+            for child in children:
+                if child.pid == current_pid:
+                    continue
+                try:
+                    child_name = (child.name() or "").lower()
+                except (psutil.NoSuchProcess, psutil.ZombieProcess):
+                    continue
+                except psutil.AccessDenied:
+                    child_name = ""
+                if child_name in PROCESOS_PROTEGIDOS:
+                    continue
+                targets_by_pid[child.pid] = child
+        except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
+            continue
+
+    if not targets_by_pid:
+        return False, f"No se encontró ningún proceso activo con el nombre '{nombre_clean}'."
+
+    targets = list(targets_by_pid.values())
+    terminated_targets = []
+    terminated_or_killed = False
+    access_denied = False
+
+    for p in targets:
+        try:
+            p.terminate()
+            terminated_targets.append(p)
+        except psutil.AccessDenied:
+            access_denied = True
+        except psutil.NoSuchProcess:
+            continue
+
+    if terminated_targets:
+        gone, alive = psutil.wait_procs(terminated_targets, timeout=3.0)
+        if gone:
+            terminated_or_killed = True
+        for p in alive:
+            try:
+                p.kill()
+                terminated_or_killed = True
+            except psutil.AccessDenied:
+                access_denied = True
+            except psutil.NoSuchProcess:
+                terminated_or_killed = True
+
+    if terminated_or_killed:
+        return True, f"Aplicación '{nombre_clean}' finalizada correctamente."
+    if access_denied:
+        return False, f"Permiso denegado al intentar finalizar '{nombre_clean}'."
+    return False, f"No se encontró ningún proceso activo con el nombre '{nombre_clean}'."

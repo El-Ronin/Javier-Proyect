@@ -4,6 +4,7 @@ import secrets
 import threading
 import time
 from functools import wraps
+from urllib.parse import urlparse
 from flask import Flask, jsonify, request, render_template, redirect, url_for, session
 from werkzeug.security import generate_password_hash, check_password_hash
 from plugins.processes import obtener_top_procesos, terminar_proceso_por_nombre
@@ -65,6 +66,49 @@ app.config.update(
     TEMPLATES_AUTO_RELOAD=True,
     SEND_FILE_MAX_AGE_DEFAULT=0
 )
+
+def _obtener_csrf_token():
+    if "csrf_token" not in session:
+        session["csrf_token"] = secrets.token_urlsafe(32)
+    return session["csrf_token"]
+
+@app.context_processor
+def inyectar_csrf_token():
+    return {"csrf_token": _obtener_csrf_token}
+
+def _validar_csrf() -> bool:
+    expected = session.get("csrf_token")
+    provided = request.headers.get("X-CSRF-Token") or request.form.get("csrf_token") or ""
+    return bool(
+        expected
+        and provided
+        and secrets.compare_digest(str(expected), str(provided))
+    )
+
+def _validar_mismo_origen() -> bool:
+    sec_fetch_site = request.headers.get("Sec-Fetch-Site")
+    if sec_fetch_site is not None and sec_fetch_site.strip().lower() not in ("same-origin", "none"):
+        return False
+
+    origin = request.headers.get("Origin")
+    if origin is not None:
+        parsed = urlparse(origin)
+        return (
+            parsed.scheme in ("http", "https")
+            and bool(parsed.netloc)
+            and parsed.netloc.lower() == request.host.lower()
+        )
+
+    referer = request.headers.get("Referer")
+    if referer is not None:
+        parsed = urlparse(referer)
+        return (
+            parsed.scheme in ("http", "https")
+            and bool(parsed.netloc)
+            and parsed.netloc.lower() == request.host.lower()
+        )
+
+    return True
 
 @app.before_request
 def sincronizar_configuracion():
@@ -195,6 +239,16 @@ def requerir_login(f):
         return redirect(url_for('login'))
     return decorada
 
+def requerir_csrf(f):
+    @wraps(f)
+    def decorada(*args, **kwargs):
+        if not (_validar_mismo_origen() and _validar_csrf()):
+            if request.path.startswith("/api/"):
+                return jsonify({"error": "Token CSRF inválido o solicitud de origen no permitido."}), 403
+            return ("Solicitud CSRF no válida.", 403)
+        return f(*args, **kwargs)
+    return decorada
+
 # --- VISTAS DE AUTENTICACIÓN Y SETUP ---
 
 @app.route('/setup', methods=['GET', 'POST'])
@@ -210,6 +264,15 @@ def setup():
 
     error = None
     if request.method == 'POST':
+        if not (_validar_mismo_origen() and _validar_csrf()):
+            return (
+                render_template(
+                    "setup.html",
+                    error="Solicitud de seguridad inválida (CSRF). Recarga la página e inténtalo de nuevo.",
+                ),
+                403,
+            )
+
         pin_ingresado = request.form.get("setup_pin", "").strip().upper()
         clave_elegida = request.form.get("password", "").strip()
 
@@ -233,7 +296,9 @@ def setup():
             # Asignación de la secret key generada en caliente a Flask
             app.secret_key = nueva_secret_key
             PIN_SETUP_TEMPORAL = None  # Se destruye el PIN temporal
+            session.clear()
             session["autenticado"] = True
+            session["csrf_token"] = secrets.token_urlsafe(32)
             return redirect(url_for('panel_control'))
 
     return render_template("setup.html", error=error)
@@ -248,6 +313,15 @@ def login():
 
     error = None
     if request.method == 'POST':
+        if not (_validar_mismo_origen() and _validar_csrf()):
+            return (
+                render_template(
+                    "login.html",
+                    error="Solicitud de seguridad inválida (CSRF). Recarga la página e inténtalo de nuevo.",
+                ),
+                403,
+            )
+
         ip_cliente = obtener_ip_cliente()
         ahora = time.monotonic()
 
@@ -274,7 +348,9 @@ def login():
         if hash_guardado and check_password_hash(hash_guardado, clave_ingresada):
             with _login_lock:
                 _login_fallos.pop(ip_cliente, None)
+            session.clear()
             session["autenticado"] = True
+            session["csrf_token"] = secrets.token_urlsafe(32)
             return redirect(url_for('panel_control'))
         else:
             with _login_lock:
@@ -283,9 +359,13 @@ def login():
 
     return render_template("login.html", error=error)
 
-@app.route('/logout')
+@app.route('/logout', methods=['POST'])
+@requerir_csrf
 def logout():
+    tiene_header_csrf = bool(request.headers.get("X-CSRF-Token"))
     session.clear()
+    if tiene_header_csrf:
+        return jsonify({"status": "ok"}), 200
     return redirect(url_for('login'))
 
 VALID_UI_CARDS = ("telemetry", "media", "processes", "system")
@@ -387,6 +467,8 @@ def cors_ping_portal(respuesta):
 def ruta_ui_prefs():
     global config
     if request.method == 'POST':
+        if not (_validar_mismo_origen() and _validar_csrf()):
+            return jsonify({"error": "Token CSRF inválido o solicitud de origen no permitido."}), 403
         datos = request.get_json(silent=True) or {}
         prefs = _sanitizar_ui_prefs(datos)
         config["ui"] = prefs
@@ -403,8 +485,9 @@ def ruta_telemetria():
     codigo_http = 200 if exito else 500
     return jsonify({"status": "ok" if exito else "error", "datos": resultado}), codigo_http
 
-@app.route('/api/sistema/<accion>')
+@app.route('/api/sistema/<accion>', methods=['POST'])
 @requerir_login
+@requerir_csrf
 def ruta_sistema(accion):
     mapa = {
         "apagar": apagar_equipo,
@@ -418,8 +501,9 @@ def ruta_sistema(accion):
     exito, mensaje = mapa[accion]()
     return jsonify({"status": "ok" if exito else "error", "detalle": mensaje}), (200 if exito else 500)
 
-@app.route('/api/media/<accion>')
+@app.route('/api/media/<accion>', methods=['POST'])
 @requerir_login
+@requerir_csrf
 def ruta_media(accion):
     if accion in ["subir", "bajar", "mutear"]:
         exito, mensaje = ajustar_volumen(accion)
@@ -444,6 +528,7 @@ def ruta_procesos():
 
 @app.route('/api/procesos/matar/<nombre>', methods=['POST'])
 @requerir_login
+@requerir_csrf
 def ruta_matar_proceso(nombre):
     exito, mensaje = terminar_proceso_por_nombre(nombre)
     codigo_http = 200 if exito else 400

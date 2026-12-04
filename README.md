@@ -64,6 +64,12 @@ Puedes abrir `javier.bat` con doble clic para usar el menú interactivo o ejecut
 
 ## Changelog
 
+### v0.8.8
+- **Protección CSRF y endpoints destructivos solo por `POST` (`main.py`, `templates/`, `static/js/dashboard.js`)**: Tokens CSRF por sesión, validación de mismo origen (`Origin`, `Referer`, `Sec-Fetch-Site`), rotación de sesión en `/login` y `/setup`, y restricción a `POST` en `/logout`, `/api/sistema/*` y `/api/media/*`.
+- **Integridad criptográfica y actualización segura (`updater.py`, `plugins/tunnel.py`)**: Validación estricta de URLs, versiones y nombres de release; verificación obligatoria `SHA256SUMS.txt` en actualizaciones; descarga de `cloudflared.exe` validada por SHA-256 y firma Authenticode de `Cloudflare, Inc.`; y scripts `.cmd` estáticos sin interpolación de rutas o PIDs.
+- **Gestión segura de procesos (`plugins/processes.py`)**: Reemplazo de `taskkill` por terminación exacta vía `psutil`, bloqueando comodines, modificadores y procesos críticos adicionales (`winlogon.exe`, `lsaiso.exe`).
+- **Endurecimiento de CI y configuración (`config/settings.json`, `.github/workflows/release.yml`)**: Desvinculación de `config/settings.json` del índice de Git, mitigación de inyección en el workflow de release mediante variables de entorno y nueva suite de pruebas de regresión (`tests/test_security_fixes.py`).
+
 ### v0.8.7
 - **Link Permanente Global (Opción A)**: Nuevo portal estático en GitHub Pages (`docs/`, `https://el-ronin.github.io/Javier-Proyect/#<llave>`) que descifra en el navegador la URL actual del túnel y redirige al panel solo cuando `/api/ping` confirma que tu PC responde.
 - **Actualización cifrada automática del túnel (`plugins/portal.py`)**: Al arrancar y ante cada URL nueva de Cloudflare, J.A.V.I.E.R. publica la dirección cifrada (AES-256-GCM, llave de 128 bits local) en un tema anónimo del relay; incluye reintentos con espera creciente, latido cada 20 min, aviso de "PC offline" al cerrar y regeneración de llave.

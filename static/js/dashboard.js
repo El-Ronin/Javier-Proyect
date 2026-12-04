@@ -88,6 +88,10 @@ function sanitizarPrefs(raw) {
     };
 }
 
+function obtenerCsrfToken() {
+    return document.querySelector('meta[name="csrf-token"]')?.getAttribute("content") || "";
+}
+
 function cargarPrefsLocales() {
     try {
         const savedStr = localStorage.getItem(STORAGE_KEY_PREFS);
@@ -115,7 +119,10 @@ function guardarPrefs(sincronizarServidor = true) {
     saveTimer = setTimeout(() => {
         fetch("/api/ui-prefs", {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
+            headers: {
+                "Content-Type": "application/json",
+                "X-CSRF-Token": obtenerCsrfToken(),
+            },
             body: JSON.stringify(uiPrefs),
         }).catch(() => {});
     }, 300);
@@ -626,6 +633,19 @@ function inicializarControlesInterfaz() {
         }
     });
 
+    // Botón de cerrar sesión (POST con CSRF)
+    const btnLogout = document.getElementById("btn-logout");
+    if (btnLogout) {
+        btnLogout.addEventListener("click", () => {
+            fetch("/logout", {
+                method: "POST",
+                headers: { "X-CSRF-Token": obtenerCsrfToken() },
+            }).finally(() => {
+                window.location.href = "/login";
+            });
+        });
+    }
+
     // Elevación sutil de la topbar al hacer scroll
     const topbar = document.getElementById("topbar");
     if (topbar) {
@@ -664,10 +684,20 @@ function enviar(ruta) {
         statusDiv.innerText = "● Procesando...";
     }
 
-    fetch(ruta)
+    fetch(ruta, {
+        method: "POST",
+        headers: { "X-CSRF-Token": obtenerCsrfToken() },
+    })
         .then((res) => {
             if (res.status === 401) {
                 window.location.href = "/login";
+                return null;
+            }
+            if (res.status === 403) {
+                if (statusDiv) {
+                    statusDiv.innerText = "● Sesión CSRF inválida — recarga la página";
+                }
+                mostrarToast("Token de seguridad expirado. Recarga la página.", true);
                 return null;
             }
             return res.json();
@@ -832,9 +862,16 @@ async function matarProceso(nombre) {
     if (!confirm(`¿Deseas cerrar la aplicación ${nombre}?`)) return;
 
     try {
-        const res = await fetch(`/api/procesos/matar/${encodeURIComponent(nombre)}`, { method: "POST" });
+        const res = await fetch(`/api/procesos/matar/${encodeURIComponent(nombre)}`, {
+            method: "POST",
+            headers: { "X-CSRF-Token": obtenerCsrfToken() },
+        });
         if (res.status === 401) {
             window.location.href = "/login";
+            return;
+        }
+        if (res.status === 403) {
+            mostrarToast("Token de seguridad expirado. Recarga la página.", true);
             return;
         }
         const data = await res.json();
