@@ -7,7 +7,6 @@ from functools import wraps
 from flask import Flask, jsonify, request, render_template, redirect, url_for, session
 from werkzeug.security import generate_password_hash, check_password_hash
 from plugins.processes import obtener_top_procesos, terminar_proceso_por_nombre
-from plugins.launcher import ejecutar_comando
 from plugins.system import apagar_equipo, reiniciar_equipo, suspender_equipo, bloquear_sesion, mostrar_escritorio
 from plugins.media import ajustar_volumen, alternar_reproduccion, cambiar_pista
 from plugins.telemetry import obtener_estado_sistema
@@ -247,11 +246,37 @@ def logout():
     session.clear()
     return redirect(url_for('login'))
 
+VALID_UI_CARDS = ("telemetry", "media", "processes", "system")
+
+def _sanitizar_ui_prefs(raw):
+    raw = raw if isinstance(raw, dict) else {}
+    theme = raw.get("theme", "dark")
+    if theme not in ("dark", "light"):
+        theme = "dark"
+
+    def _limpiar_lista(val, completar=False):
+        out = []
+        if isinstance(val, list):
+            for item in val:
+                if item in VALID_UI_CARDS and item not in out:
+                    out.append(item)
+        if completar:
+            for c in VALID_UI_CARDS:
+                if c not in out:
+                    out.append(c)
+        return out
+
+    return {
+        "theme": theme,
+        "order": _limpiar_lista(raw.get("order"), completar=True),
+        "pinned": _limpiar_lista(raw.get("pinned"), completar=False),
+        "collapsed": _limpiar_lista(raw.get("collapsed"), completar=False),
+    }
+
 @app.route('/')
 @requerir_login
 def panel_control():
-    acciones = config.get("acciones", {})
-    return render_template("index.html", acciones=acciones)
+    return render_template("index.html", version=APP_VERSION)
 
 # --- API ENDPOINTS ---
 
@@ -259,21 +284,26 @@ def panel_control():
 def ruta_ping():
     return jsonify({"app": "JAVIER", "status": "ok", "version": APP_VERSION})
 
+@app.route('/api/ui-prefs', methods=['GET', 'POST'])
+@requerir_login
+def ruta_ui_prefs():
+    global config
+    if request.method == 'POST':
+        datos = request.get_json(silent=True) or {}
+        prefs = _sanitizar_ui_prefs(datos)
+        config["ui"] = prefs
+        guardar_configuracion(config)
+        return jsonify({"status": "ok", "prefs": prefs}), 200
+
+    prefs = _sanitizar_ui_prefs(config.get("ui"))
+    return jsonify({"status": "ok", "prefs": prefs}), 200
+
 @app.route('/api/telemetria')
 @requerir_login
 def ruta_telemetria():
     exito, resultado = obtener_estado_sistema()
     codigo_http = 200 if exito else 500
     return jsonify({"status": "ok" if exito else "error", "datos": resultado}), codigo_http
-
-@app.route('/api/ejecutar/<id_accion>')
-@requerir_login
-def ruta_ejecutar(id_accion):
-    acciones = config.get("acciones", {})
-    if id_accion not in acciones:
-        return jsonify({"error": f"Acción '{id_accion}' no registrada."}), 404
-    exito, mensaje = ejecutar_comando(acciones[id_accion].get("comando", ""))
-    return jsonify({"status": "ok" if exito else "error", "detalle": mensaje}), (200 if exito else 500)
 
 @app.route('/api/sistema/<accion>')
 @requerir_login

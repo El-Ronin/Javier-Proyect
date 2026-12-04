@@ -3,15 +3,34 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>J.A.V.I.E.R. - Configuración Inicial</title>
+    <title>J.A.V.I.E.R. — Configuración Inicial</title>
+    <script>
+        (function () {
+            try {
+                var t = localStorage.getItem('javier_theme');
+                if (t === 'light' || t === 'dark') {
+                    document.documentElement.setAttribute('data-theme', t);
+                }
+            } catch (e) {}
+        })();
+    </script>
     <link rel="stylesheet" href="{{ url_for('static', filename='css/styles.css') }}">
 </head>
-<body style="justify-content: center;">
-    <h1>J.A.V.I.E.R.</h1>
-    <div class="container">
+<body class="auth-page">
+    <div class="auth-header">
+        <h1>J.A.V.I.E.R.</h1>
+        <button type="button" id="btn-theme-toggle" class="btn-icon" title="Cambiar entre modo claro y oscuro" aria-label="Cambiar tema">
+            <span id="theme-icon">☀️</span>
+            <span class="btn-icon-label" id="theme-label">Claro</span>
+        </button>
+    </div>
+
+    <div class="auth-container">
         <div class="card">
-            <h2>CONFIGURACIÓN INICIAL</h2>
-            <p style="font-size: 0.85rem; color: #8b949e; margin-bottom: 14px; line-height: 1.4;">
+            <div class="card-header">
+                <h2>Configuración Inicial</h2>
+            </div>
+            <p class="auth-desc">
                 Ingresa el PIN mostrado en la ventana de estado de J.A.V.I.E.R. (o en consola) y define tu contraseña personal.
             </p>
             {% if error %}
@@ -19,8 +38,8 @@
             {% endif %}
             <form method="POST">
                 <input type="text" name="setup_pin" class="pin-input" placeholder="PIN inicial (ej. 9B2F1A)" maxlength="6" autocomplete="off" required autofocus>
-                
-                <div class="password-wrapper" style="margin-bottom: 14px;">
+
+                <div class="password-wrapper">
                     <input type="password" id="token-input" name="password" placeholder="Tu nueva contraseña..." required>
                     <button type="button" class="btn-toggle-eye" id="btn-toggle" aria-label="Mostrar u ocultar contraseña">
                         <svg id="icon-eye" viewBox="0 0 24 24">

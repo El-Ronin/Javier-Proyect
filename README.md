@@ -61,6 +61,11 @@ Puedes abrir `javier.bat` con doble clic para usar el menú interactivo o ejecut
 
 ## Changelog
 
+### v0.8.3
+- **Rediseño Visual Responsivo y Temas Claro / Oscuro "Tech" (`static/css/styles.css`)**: Nueva interfaz adaptable para celulares, tablets y monitores de gran tamaño con alternancia instantánea entre modo oscuro y claro manteniendo la estética glassmorphism tecnológica en dashboard, login y setup.
+- **Tarjetas Interactivas, Ordenables y Fijables con Memoria (`templates/index.html`, `static/js/dashboard.js`, `main.py`)**: Arrastrar y soltar compatible con mouse y pantallas táctiles (`⋮⋮`), controles rápidos (`↑`/`↓`, `📌` fijar arriba, `▾` contraer), modal de ayuda rápida (`?`), y persistencia automática en navegador (`localStorage`) + servidor (`/api/ui-prefs`).
+- **Limpieza del Panel**: Eliminación de la sección *Acciones de Entorno* (`plugins/launcher.py` y `/api/ejecutar/<id>`) para dejar el panel enfocado en telemetría, multimedia, procesos y energía.
+
 ### v0.8.2
 - **Enlace Exclusivo de Puerto y Fallback Automático (`desktop_app.py`)**: Reemplazo del socket de Werkzeug con `SO_EXCLUSIVEADDRUSE` en Windows (`_ExclusiveWSGIServer`) para impedir colisiones silenciosas con otras apps en el puerto `5001` (`ERR_INVALID_HTTP_RESPONSE`) y selección automática de un puerto libre (`5001..5026`) si el predeterminado está ocupado.
 - **Endpoint de Identidad (`main.py`)**: Nuevo endpoint `/api/ping` (`{"app": "JAVIER", "status": "ok", "version": "..."}`) y mejora visual en la tarjeta de Acceso Global de la ventana de estado.

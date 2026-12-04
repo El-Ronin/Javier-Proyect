@@ -9,18 +9,15 @@
         "token": "",
         "dominio_fijo": ""
     },
-    "acciones": {
-        "administrador_tareas": {
-            "comando": "taskmgr",
-            "etiqueta": "Administrador de Tareas"
-        },
-        "calculadora": {
-            "comando": "calc",
-            "etiqueta": "Calculadora"
-        },
-        "explorador": {
-            "comando": "explorer",
-            "etiqueta": "Explorador de Archivos"
-        }
+    "ui": {
+        "theme": "dark",
+        "order": [
+            "telemetry",
+            "media",
+            "processes",
+            "system"
+        ],
+        "pinned": [],
+        "collapsed": []
     }
 }

@@ -3,112 +3,207 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>J.A.V.I.E.R. - Dashboard</title>
+    <title>J.A.V.I.E.R. — Control Remoto</title>
+    <script>
+        (function () {
+            try {
+                var t = localStorage.getItem('javier_theme');
+                if (t === 'light' || t === 'dark') {
+                    document.documentElement.setAttribute('data-theme', t);
+                }
+            } catch (e) {}
+        })();
+    </script>
     <link rel="stylesheet" href="{{ url_for('static', filename='css/styles.css') }}">
 </head>
 <body>
-    <h1>J.A.V.I.E.R. CONTROL</h1>
-    <div class="container">
-        <!-- Telemetría en Tiempo Real -->
-        <div class="card">
-            <h2>Estado del Sistema</h2>
-            <div style="font-size: 0.85rem; display: flex; flex-direction: column; gap: 10px;">
-                <!-- CPU -->
-                <div>
-                    <div style="display: flex; justify-content: space-between; margin-bottom: 4px;">
-                        <span>CPU: <small id="cpu-info" style="color: #8b949e;"></small></span>
-                        <span id="cpu-val" style="font-weight: 600;">--%</span>
-                    </div>
-                    <div class="progress-bg">
-                        <div id="cpu-bar" class="progress-fill" style="background: #58a6ff; width: 0%;"></div>
-                    </div>
-                </div>
-
-                <!-- RAM -->
-                <div>
-                    <div style="display: flex; justify-content: space-between; margin-bottom: 4px;">
-                        <span>RAM: <small id="ram-info" style="color: #8b949e;">--</small></span>
-                        <span id="ram-val" style="font-weight: 600;">--%</span>
-                    </div>
-                    <div class="progress-bg">
-                        <div id="ram-bar" class="progress-fill" style="background: #3fb950; width: 0%;"></div>
-                    </div>
-                </div>
-
-                <!-- GPU -->
-                <div>
-                    <div style="display: flex; justify-content: space-between; margin-bottom: 4px;">
-                        <span>GPU: <small id="gpu-info" style="color: #8b949e;">--</small></span>
-                        <span id="gpu-val" style="font-weight: 600;">--%</span>
-                    </div>
-                    <div class="progress-bg">
-                        <div id="gpu-bar" class="progress-fill" style="background: #d29922; width: 0%;"></div>
-                    </div>
-                </div>
-            </div>
+    <header class="topbar">
+        <div class="brand-group">
+            <span class="brand-dot" aria-hidden="true"></span>
+            <span class="brand-title">J.A.V.I.E.R.</span>
+            <span class="version-pill">v{{ version }}</span>
         </div>
-
-        <!-- Control de Medios -->
-        <div class="card">
-            <h2>Multimedia & Audio</h2>
-            <div class="grid-3">
-                <button onclick="enviar('/api/media/anterior')">⏮ Ant</button>
-                <button onclick="enviar('/api/media/play_pause')">⏯ Play</button>
-                <button onclick="enviar('/api/media/siguiente')">⏭ Sig</button>
-            </div>
-            <div class="grid-3" style="margin-top: 10px;">
-                <button onclick="enviar('/api/media/bajar')">🔉 -Vol</button>
-                <button onclick="enviar('/api/media/mutear')">🔇 Mute</button>
-                <button onclick="enviar('/api/media/subir')">🔊 +Vol</button>
-            </div>
-        </div>
-
-        <!-- Acciones Rápidas -->
-        <div class="card">
-            <h2>Acciones de Entorno</h2>
-            <div class="grid">
-                {% for key, val in acciones.items() %}
-                <button onclick="enviar('/api/ejecutar/{{ key }}')">{{ val.etiqueta }}</button>
-                {% endfor %}
-            </div>
-        </div>
-
-        <!-- Procesos Activos -->
-        <div class="card">
-            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;">
-                <h2>PROCESOS ACTIVOS</h2>
-                <div class="filter-group">
-                    <button class="btn-filter active" data-criterio="ram">RAM</button>
-                    <button class="btn-filter" data-criterio="cpu">CPU</button>
-                    <button class="btn-filter" data-criterio="disco">Disco</button>
-                </div>
-            </div>
-            
-            <!-- El contenedor SOLO debe tener el texto inicial -->
-            <div id="lista-procesos" class="process-list">
-                <p style="color: #8b949e; font-size: 0.85rem; text-align: center;">Cargando procesos...</p>
-            </div>
-
-            <!-- El botón va AFUERA de lista-procesos -->
-            <button id="btn-toggle-procesos" class="btn-expand-processes" type="button">
-                Ver más (Top 10) ▼
+        <div class="topbar-actions">
+            <button type="button" id="btn-theme-toggle" class="btn-icon" title="Cambiar entre modo claro y oscuro" aria-label="Cambiar tema">
+                <span id="theme-icon">☀️</span>
+                <span class="btn-icon-label" id="theme-label">Claro</span>
+            </button>
+            <button type="button" id="btn-reset-layout" class="btn-icon" title="Restablecer orden de tarjetas" aria-label="Restablecer diseño">
+                <span>↺</span>
+                <span class="btn-icon-label">Ordenar</span>
+            </button>
+            <button type="button" id="btn-help" class="btn-icon" title="Guía rápida de uso" aria-label="Ayuda">
+                <span>?</span>
+            </button>
+            <button type="button" class="btn-icon btn-icon-danger" onclick="window.location.href='/logout'" title="Cerrar sesión" aria-label="Cerrar sesión">
+                <span>⎋</span>
+                <span class="btn-icon-label">Salir</span>
             </button>
         </div>
-        
-        <!-- Control de Sistema -->
-        <div class="card">
-            <h2>Gestión de Sistema</h2>
-            <div class="grid">
-                <button class="btn-system" onclick="enviar('/api/sistema/escritorio')">🖥️ Escritorio</button>
-                <button class="btn-system" onclick="enviar('/api/sistema/bloquear')">🔒 Bloquear</button>
-                <button class="btn-system" onclick="enviar('/api/sistema/suspender')">🌙 Suspender</button>
-                <button class="btn-system" onclick="enviar('/api/sistema/reiniciar')">🔄 Reiniciar</button>
-                <button class="btn-danger" style="grid-column: span 2;" onclick="enviar('/api/sistema/apagar')">⏻ Apagar</button>
-            </div>
-        </div>
+    </header>
 
+    <main id="dashboard-grid" class="dashboard-grid">
+        <!-- 1. Telemetría en Tiempo Real -->
+        <section class="card" data-card-id="telemetry">
+            <div class="card-header">
+                <div class="card-title-wrap">
+                    <span class="card-drag-handle" title="Arrastra para reordenar" aria-label="Arrastrar tarjeta">⋮⋮</span>
+                    <h2>Estado del Sistema</h2>
+                    <span class="pin-badge">Fijada</span>
+                </div>
+                <div class="card-controls">
+                    <button type="button" class="btn-card-ctrl" data-action="up" title="Mover arriba" aria-label="Mover arriba">↑</button>
+                    <button type="button" class="btn-card-ctrl" data-action="down" title="Mover abajo" aria-label="Mover abajo">↓</button>
+                    <button type="button" class="btn-card-ctrl" data-action="pin" title="Fijar arriba" aria-label="Fijar tarjeta">📌</button>
+                    <button type="button" class="btn-card-ctrl" data-action="collapse" title="Contraer o expandir" aria-label="Contraer tarjeta">▾</button>
+                </div>
+            </div>
+            <div class="card-body">
+                <div class="telemetry-stack">
+                    <div>
+                        <div class="metric-row">
+                            <span>CPU <small id="cpu-info" class="metric-sub"></small></span>
+                            <span id="cpu-val" class="metric-val">--%</span>
+                        </div>
+                        <div class="progress-bg">
+                            <div id="cpu-bar" class="progress-fill progress-cpu" style="width: 0%;"></div>
+                        </div>
+                    </div>
+
+                    <div>
+                        <div class="metric-row">
+                            <span>RAM <small id="ram-info" class="metric-sub">--</small></span>
+                            <span id="ram-val" class="metric-val">--%</span>
+                        </div>
+                        <div class="progress-bg">
+                            <div id="ram-bar" class="progress-fill progress-ram" style="width: 0%;"></div>
+                        </div>
+                    </div>
+
+                    <div>
+                        <div class="metric-row">
+                            <span>GPU <small id="gpu-info" class="metric-sub">--</small></span>
+                            <span id="gpu-val" class="metric-val">--%</span>
+                        </div>
+                        <div class="progress-bg">
+                            <div id="gpu-bar" class="progress-fill progress-gpu" style="width: 0%;"></div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- 2. Control de Medios -->
+        <section class="card" data-card-id="media">
+            <div class="card-header">
+                <div class="card-title-wrap">
+                    <span class="card-drag-handle" title="Arrastra para reordenar" aria-label="Arrastrar tarjeta">⋮⋮</span>
+                    <h2>Multimedia & Audio</h2>
+                    <span class="pin-badge">Fijada</span>
+                </div>
+                <div class="card-controls">
+                    <button type="button" class="btn-card-ctrl" data-action="up" title="Mover arriba" aria-label="Mover arriba">↑</button>
+                    <button type="button" class="btn-card-ctrl" data-action="down" title="Mover abajo" aria-label="Mover abajo">↓</button>
+                    <button type="button" class="btn-card-ctrl" data-action="pin" title="Fijar arriba" aria-label="Fijar tarjeta">📌</button>
+                    <button type="button" class="btn-card-ctrl" data-action="collapse" title="Contraer o expandir" aria-label="Contraer tarjeta">▾</button>
+                </div>
+            </div>
+            <div class="card-body">
+                <div class="grid-3">
+                    <button type="button" onclick="enviar('/api/media/anterior')">⏮ Ant</button>
+                    <button type="button" onclick="enviar('/api/media/play_pause')">⏯ Play</button>
+                    <button type="button" onclick="enviar('/api/media/siguiente')">⏭ Sig</button>
+                </div>
+                <div class="grid-3" style="margin-top: 10px;">
+                    <button type="button" onclick="enviar('/api/media/bajar')">🔉 -Vol</button>
+                    <button type="button" onclick="enviar('/api/media/mutear')">🔇 Mute</button>
+                    <button type="button" onclick="enviar('/api/media/subir')">🔊 +Vol</button>
+                </div>
+            </div>
+        </section>
+
+        <!-- 3. Procesos Activos -->
+        <section class="card" data-card-id="processes">
+            <div class="card-header">
+                <div class="card-title-wrap">
+                    <span class="card-drag-handle" title="Arrastra para reordenar" aria-label="Arrastrar tarjeta">⋮⋮</span>
+                    <h2>Procesos Activos</h2>
+                    <span class="pin-badge">Fijada</span>
+                </div>
+                <div class="card-controls">
+                    <button type="button" class="btn-card-ctrl" data-action="up" title="Mover arriba" aria-label="Mover arriba">↑</button>
+                    <button type="button" class="btn-card-ctrl" data-action="down" title="Mover abajo" aria-label="Mover abajo">↓</button>
+                    <button type="button" class="btn-card-ctrl" data-action="pin" title="Fijar arriba" aria-label="Fijar tarjeta">📌</button>
+                    <button type="button" class="btn-card-ctrl" data-action="collapse" title="Contraer o expandir" aria-label="Contraer tarjeta">▾</button>
+                </div>
+            </div>
+            <div class="card-body">
+                <div class="process-toolbar">
+                    <span class="process-hint">Ordenar por:</span>
+                    <div class="filter-group">
+                        <button type="button" class="btn-filter active" data-criterio="ram">RAM</button>
+                        <button type="button" class="btn-filter" data-criterio="cpu">CPU</button>
+                    </div>
+                </div>
+
+                <div id="lista-procesos" class="process-list">
+                    <p style="color: var(--text-secondary); font-size: 0.85rem; text-align: center;">Cargando procesos...</p>
+                </div>
+
+                <button id="btn-toggle-procesos" class="btn-expand-processes" type="button">
+                    Ver más (Top 10) ▼
+                </button>
+            </div>
+        </section>
+
+        <!-- 4. Control de Sistema -->
+        <section class="card" data-card-id="system">
+            <div class="card-header">
+                <div class="card-title-wrap">
+                    <span class="card-drag-handle" title="Arrastra para reordenar" aria-label="Arrastrar tarjeta">⋮⋮</span>
+                    <h2>Gestión de Sistema</h2>
+                    <span class="pin-badge">Fijada</span>
+                </div>
+                <div class="card-controls">
+                    <button type="button" class="btn-card-ctrl" data-action="up" title="Mover arriba" aria-label="Mover arriba">↑</button>
+                    <button type="button" class="btn-card-ctrl" data-action="down" title="Mover abajo" aria-label="Mover abajo">↓</button>
+                    <button type="button" class="btn-card-ctrl" data-action="pin" title="Fijar arriba" aria-label="Fijar tarjeta">📌</button>
+                    <button type="button" class="btn-card-ctrl" data-action="collapse" title="Contraer o expandir" aria-label="Contraer tarjeta">▾</button>
+                </div>
+            </div>
+            <div class="card-body">
+                <div class="grid">
+                    <button type="button" class="btn-system" onclick="enviar('/api/sistema/escritorio')">🖥️ Escritorio</button>
+                    <button type="button" class="btn-system" onclick="enviar('/api/sistema/bloquear')">🔒 Bloquear</button>
+                    <button type="button" class="btn-system" onclick="enviar('/api/sistema/suspender')">🌙 Suspender</button>
+                    <button type="button" class="btn-system" onclick="enviar('/api/sistema/reiniciar')">🔄 Reiniciar</button>
+                    <button type="button" class="btn-danger" style="grid-column: span 2;" onclick="enviar('/api/sistema/apagar')">⏻ Apagar Equipo</button>
+                </div>
+            </div>
+        </section>
+    </main>
+
+    <footer class="dashboard-footer">
         <div class="status-bar" id="status">● Sistema Listo</div>
-        <button class="btn-logout" onclick="window.location.href='/logout'">Cerrar Sesión</button>
+        <span class="footer-hint">Diseño guardado automáticamente</span>
+    </footer>
+
+    <!-- Modal de Ayuda Rápida -->
+    <div id="help-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="help-modal-title">
+        <div class="modal-card">
+            <div class="modal-header">
+                <h3 id="help-modal-title">Guía rápida de J.A.V.I.E.R.</h3>
+                <button type="button" id="btn-close-help" class="btn-card-ctrl" aria-label="Cerrar">✕</button>
+            </div>
+            <ul class="modal-list">
+                <li><strong>⋮⋮ Arrastrar o ↑ / ↓:</strong> Organiza las tarjetas en el orden que prefieras tanto en PC como en celular.</li>
+                <li><strong>📌 Fijar arriba:</strong> Ancla tus secciones favoritas al inicio del panel.</li>
+                <li><strong>▾ Contraer:</strong> Minimiza cualquier tarjeta para ahorrar espacio en pantallas pequeñas.</li>
+                <li><strong>☀️ / 🌙 Tema Tech:</strong> Alterna entre modo claro y oscuro; tu diseño y tema se recuerdan automáticamente.</li>
+                <li><strong>↺ Restablecer:</strong> Devuelve el orden predeterminado de todas las tarjetas con un clic.</li>
+            </ul>
+            <button type="button" id="btn-close-help-ok" class="btn-submit" style="width: 100%;">Entendido</button>
+        </div>
     </div>
 
     <script src="{{ url_for('static', filename='js/dashboard.js') }}"></script>

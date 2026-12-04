@@ -26,7 +26,6 @@ HIDDEN_IMPORTS = [
     "win32gui",
     "winerror",
     "plugins.processes",
-    "plugins.launcher",
     "plugins.system",
     "plugins.media",
     "plugins.telemetry",
