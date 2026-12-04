@@ -9,9 +9,10 @@ import sys
 import threading
 import time
 import tkinter as tk
-from tkinter import messagebox, ttk
+from tkinter import messagebox
 import webbrowser
 
+import customtkinter as ctk
 import win32api
 import win32com.client
 import win32con
@@ -20,8 +21,10 @@ import winerror
 from werkzeug.serving import ThreadedWSGIServer
 
 import main as javier_server
+from plugins.telemetry import obtener_estado_sistema
 from plugins.tunnel import CloudflareTunnelManager
 from runtime_paths import (
+    get_data_dir,
     get_exe_dir,
     get_icon_path,
     get_log_dir,
@@ -450,15 +453,24 @@ def seleccionar_puerto_libre(puerto_preferido: int) -> int:
 
 
 class JavierDesktopApp:
-    BG = "#0d1117"
-    CARD = "#161b22"
-    BORDER = "#30363d"
-    TEXT = "#e6edf3"
-    MUTED = "#8b949e"
-    ACCENT = "#58a6ff"
-    GREEN = "#3fb950"
-    WARN = "#d29922"
-    RED = "#f85149"
+    # Paleta dual (Light Tech, Dark Tech) coherente con styles.css
+    BG = ("#eaf0f7", "#090d14")
+    CARD = ("#ffffff", "#141a24")
+    CARD_SUBTLE = ("#f3f7fc", "#1c2432")
+    CARD_WARN = ("#fff8e6", "#1f1d14")
+    BORDER = ("#d4dfec", "#263143")
+    TEXT = ("#0f172a", "#e6edf3")
+    MUTED = ("#475569", "#8b949e")
+    ACCENT = ("#0969da", "#58a6ff")
+    ACCENT_HOVER = ("#0550ae", "#79c0ff")
+    ACCENT_TEXT = ("#ffffff", "#090d14")
+    BTN_SEC = ("#e8eff8", "#212a38")
+    BTN_SEC_HOVER = ("#d7e4f5", "#2d394c")
+    GREEN = ("#1a7f37", "#3fb950")
+    WARN = ("#bf8700", "#d29922")
+    RED = ("#cf222e", "#f85149")
+    RED_BG = ("#fde8e8", "#35171b")
+    RED_HOVER = ("#f9d0d0", "#4a1f25")
 
     def __init__(self, logger: logging.Logger, background: bool, updated: bool):
         self.logger = logger
@@ -473,8 +485,14 @@ class JavierDesktopApp:
         self._update_check_running = False
         self._update_dialog = None
         self._status_win = None
+        self._telemetry_fetching = False
+        self._latest_telemetry = None
 
-        self.root = tk.Tk()
+        self._theme = javier_server.obtener_tema_ui()
+        ctk.set_appearance_mode(self._theme)
+        ctk.set_default_color_theme("blue")
+
+        self.root = ctk.CTk()
         self.root.withdraw()
         self._apply_window_icon(self.root)
 
@@ -556,10 +574,87 @@ class JavierDesktopApp:
 
     def _edition_label(self) -> str:
         if self.mode == "installed":
-            return "Edición Instalada"
+            return "Instalada"
         if self.mode == "portable":
-            return "Edición Portable"
-        return "Modo Desarrollo"
+            return "Portable"
+        return "Desarrollo"
+
+    def _toggle_theme(self, btn_ref=None):
+        self._theme = "light" if self._theme == "dark" else "dark"
+        ctk.set_appearance_mode(self._theme)
+        try:
+            javier_server.actualizar_tema_ui(self._theme)
+        except Exception:
+            pass
+        if btn_ref and btn_ref.winfo_exists():
+            btn_ref.configure(text="🌙 Oscuro" if self._theme == "light" else "☀️ Claro")
+
+    def _show_info_popup(self, title: str, message: str, parent=None):
+        dlg = ctk.CTkToplevel(parent or self.root)
+        dlg.title(title)
+        dlg.configure(fg_color=self.BG)
+        dlg.resizable(False, False)
+        dlg.attributes("-topmost", True)
+        dlg.after(250, lambda: self._apply_window_icon(dlg))
+
+        frame = ctk.CTkFrame(
+            dlg,
+            fg_color=self.CARD,
+            border_width=1,
+            border_color=self.BORDER,
+            corner_radius=14,
+        )
+        frame.pack(fill="both", expand=True, padx=16, pady=16)
+
+        ctk.CTkLabel(
+            frame,
+            text=title,
+            text_color=self.ACCENT,
+            font=ctk.CTkFont(family="Segoe UI", size=14, weight="bold"),
+            anchor="w",
+        ).pack(fill="x", padx=16, pady=(14, 8))
+
+        ctk.CTkLabel(
+            frame,
+            text=message,
+            text_color=self.TEXT,
+            font=ctk.CTkFont(family="Segoe UI", size=12),
+            justify="left",
+            wraplength=370,
+            anchor="w",
+        ).pack(fill="x", padx=16, pady=(0, 16))
+
+        ctk.CTkButton(
+            frame,
+            text="Entendido",
+            command=dlg.destroy,
+            fg_color=self.ACCENT,
+            hover_color=self.ACCENT_HOVER,
+            text_color=self.ACCENT_TEXT,
+            font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
+            corner_radius=9,
+            height=34,
+        ).pack(fill="x", padx=16, pady=(0, 14))
+
+        dlg.update_idletasks()
+        w, h = dlg.winfo_reqwidth(), dlg.winfo_reqheight()
+        x = (dlg.winfo_screenwidth() - w) // 2
+        y = (dlg.winfo_screenheight() - h) // 2
+        dlg.geometry(f"{w}x{h}+{x}+{y}")
+
+    def _make_help_btn(self, parent, title: str, message: str):
+        return ctk.CTkButton(
+            parent,
+            text="?",
+            width=24,
+            height=24,
+            corner_radius=12,
+            fg_color=self.BTN_SEC,
+            hover_color=self.BTN_SEC_HOVER,
+            text_color=self.ACCENT,
+            font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
+            command=lambda: self._show_info_popup(title, message, parent=parent.winfo_toplevel()),
+        )
 
     def _setup_initial_ui_and_timers(self):
         ip_lan = obtener_ip_local()
@@ -578,9 +673,7 @@ class JavierDesktopApp:
             )
 
         self.root.after(250, self._poll_queue_and_signals)
-        # Comprobación inicial de actualizaciones 8 segundos tras arrancar
         self.root.after(8000, lambda: self._start_update_check(silent=True))
-        # Comprobación periódica cada 6 horas
         self._schedule_periodic_update_check()
 
     def _schedule_periodic_update_check(self):
@@ -612,7 +705,6 @@ class JavierDesktopApp:
                 pass
             self.show_status_window()
 
-        # Si el usuario acaba de completar /setup y el acceso global está activado, arranca el túnel
         if self._tunnel_var.get() and javier_server.sistema_configurado():
             if self.tunnel.get_state()["status"] == "stopped":
                 self._start_tunnel()
@@ -712,8 +804,8 @@ class JavierDesktopApp:
 
         reason = info.get("reason")
         if reason == "network_error":
-            messagebox.showwarning(
-                f"{APP_NAME} — Actualizaciones",
+            self._show_info_popup(
+                f"{APP_NAME} — Error de conexión",
                 f"No se pudo conectar con GitHub para comprobar actualizaciones.\n\nDetalle: {info.get('error', '')}",
             )
         elif reason == "asset_missing":
@@ -723,9 +815,9 @@ class JavierDesktopApp:
             ):
                 webbrowser.open(info.get("html_url", ""))
         else:
-            messagebox.showinfo(
-                f"{APP_NAME} — Actualizaciones",
-                f"Ya estás usando la versión más reciente (v{APP_VERSION}).",
+            self._show_info_popup(
+                f"{APP_NAME} — Todo al día",
+                f"Ya estás usando la versión más reciente disponible (v{APP_VERSION}).",
             )
 
     def _show_update_dialog(self, info: dict):
@@ -734,123 +826,118 @@ class JavierDesktopApp:
             self._update_dialog.focus_force()
             return
 
-        dlg = tk.Toplevel(self.root)
+        dlg = ctk.CTkToplevel(self.root)
         self._update_dialog = dlg
         dlg.title(f"{APP_NAME} — Actualización disponible")
-        dlg.configure(bg=self.BG)
+        dlg.configure(fg_color=self.BG)
         dlg.resizable(False, False)
         dlg.attributes("-topmost", True)
-        self._apply_window_icon(dlg)
+        dlg.after(250, lambda: self._apply_window_icon(dlg))
 
         latest = info.get("latest_version", "")
         notes = info.get("release_notes") or "Mejoras generales y correcciones."
         if len(notes) > 420:
             notes = notes[:417] + "..."
 
-        frame = tk.Frame(dlg, bg=self.BG, padx=18, pady=16)
-        frame.pack(fill="both", expand=True)
+        outer = ctk.CTkFrame(dlg, fg_color="transparent")
+        outer.pack(fill="both", expand=True, padx=18, pady=16)
 
-        tk.Label(
-            frame,
+        ctk.CTkLabel(
+            outer,
             text=f"Nueva versión disponible: v{latest}",
-            bg=self.BG,
-            fg=self.ACCENT,
-            font=("Segoe UI", 12, "bold"),
-        ).pack(anchor="w")
+            text_color=self.ACCENT,
+            font=ctk.CTkFont(family="Segoe UI", size=16, weight="bold"),
+            anchor="w",
+        ).pack(fill="x")
 
-        tk.Label(
-            frame,
-            text=f"Versión actual: v{APP_VERSION}  •  {self._edition_label()}",
-            bg=self.BG,
-            fg=self.MUTED,
-            font=("Segoe UI", 9),
-        ).pack(anchor="w", pady=(2, 10))
+        ctk.CTkLabel(
+            outer,
+            text=f"Versión actual: v{APP_VERSION}  •  Edición {self._edition_label()}",
+            text_color=self.MUTED,
+            font=ctk.CTkFont(family="Segoe UI", size=11),
+            anchor="w",
+        ).pack(fill="x", pady=(2, 12))
 
-        card = tk.Frame(
-            frame,
-            bg=self.CARD,
-            highlightbackground=self.BORDER,
-            highlightthickness=1,
-            padx=12,
-            pady=10,
+        card = ctk.CTkFrame(
+            outer,
+            fg_color=self.CARD,
+            border_width=1,
+            border_color=self.BORDER,
+            corner_radius=12,
         )
         card.pack(fill="x", pady=(0, 12))
 
-        tk.Label(
+        ctk.CTkLabel(
             card,
-            text="Novedades:",
-            bg=self.CARD,
-            fg=self.TEXT,
-            font=("Segoe UI", 9, "bold"),
-        ).pack(anchor="w")
+            text="Novedades",
+            text_color=self.TEXT,
+            font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
+            anchor="w",
+        ).pack(fill="x", padx=14, pady=(10, 4))
 
-        tk.Label(
+        ctk.CTkLabel(
             card,
             text=notes,
-            bg=self.CARD,
-            fg=self.MUTED,
-            font=("Segoe UI", 9),
+            text_color=self.MUTED,
+            font=ctk.CTkFont(family="Segoe UI", size=11),
             justify="left",
-            wraplength=360,
-        ).pack(anchor="w", pady=(4, 0))
+            wraplength=370,
+            anchor="w",
+        ).pack(fill="x", padx=14, pady=(0, 12))
 
-        tk.Label(
-            frame,
-            text="¿Deseas descargar e instalar la actualización ahora?\nTu configuración y contraseña actual se conservarán intactas.",
-            bg=self.BG,
-            fg=self.TEXT,
-            font=("Segoe UI", 9),
+        ctk.CTkLabel(
+            outer,
+            text="¿Deseas descargar e instalar la actualización ahora?\nTu contraseña y preferencias se conservarán intactas.",
+            text_color=self.TEXT,
+            font=ctk.CTkFont(family="Segoe UI", size=12),
             justify="left",
-        ).pack(anchor="w", pady=(0, 10))
+            anchor="w",
+        ).pack(fill="x", pady=(0, 10))
 
-        progress_var = tk.DoubleVar(value=0.0)
+        progress_bar = ctk.CTkProgressBar(outer, height=10, corner_radius=6)
+        progress_bar.set(0)
         status_var = tk.StringVar(value="")
-        progress_bar = ttk.Progressbar(
-            frame, variable=progress_var, maximum=100, length=380
-        )
-        status_lbl = tk.Label(
-            frame,
+        status_lbl = ctk.CTkLabel(
+            outer,
             textvariable=status_var,
-            bg=self.BG,
-            fg=self.MUTED,
-            font=("Segoe UI", 8),
+            text_color=self.MUTED,
+            font=ctk.CTkFont(family="Segoe UI", size=11),
+            anchor="w",
         )
 
-        btn_row = tk.Frame(frame, bg=self.BG)
-        btn_row.pack(fill="x", pady=(4, 0))
+        btn_row = ctk.CTkFrame(outer, fg_color="transparent")
+        btn_row.pack(fill="x", pady=(6, 0))
 
-        btn_later = tk.Button(
+        btn_later = ctk.CTkButton(
             btn_row,
             text="Más tarde",
             command=dlg.destroy,
-            bg=self.CARD,
-            fg=self.TEXT,
-            activebackground="#21262d",
-            activeforeground=self.TEXT,
-            relief="flat",
-            padx=14,
-            pady=6,
-            cursor="hand2",
+            fg_color=self.BTN_SEC,
+            hover_color=self.BTN_SEC_HOVER,
+            text_color=self.TEXT,
+            corner_radius=9,
+            height=34,
+            width=110,
         )
         btn_later.pack(side="right")
 
         def start_download():
-            btn_now.config(state="disabled")
-            btn_later.config(state="disabled")
+            btn_now.configure(state="disabled")
+            btn_later.configure(state="disabled")
             progress_bar.pack(fill="x", pady=(2, 4))
-            status_lbl.pack(anchor="w", pady=(0, 6))
+            status_lbl.pack(fill="x", pady=(0, 6))
             status_var.set("Conectando con GitHub Releases...")
 
             def on_progress(done, total):
                 if total > 0:
-                    pct = min(100.0, done * 100.0 / total)
+                    frac = min(1.0, done / total)
                     mb_done = done / (1024 * 1024)
                     mb_tot = total / (1024 * 1024)
                     dlg.after(
                         0,
                         lambda: (
-                            progress_var.set(pct),
-                            status_var.set(f"Descargando... {mb_done:.1f} / {mb_tot:.1f} MB ({pct:.0f}%)"),
+                            progress_bar.set(frac),
+                            status_var.set(f"Descargando... {mb_done:.1f} / {mb_tot:.1f} MB ({frac * 100:.0f}%)"),
                         ),
                     )
 
@@ -871,8 +958,8 @@ class JavierDesktopApp:
                     dlg.after(
                         0,
                         lambda: (
-                            btn_now.config(state="normal"),
-                            btn_later.config(state="normal"),
+                            btn_now.configure(state="normal"),
+                            btn_later.configure(state="normal"),
                             status_var.set(""),
                             progress_bar.pack_forget(),
                             messagebox.showerror(
@@ -887,27 +974,25 @@ class JavierDesktopApp:
                 target=download_worker, daemon=True, name="UpdateDownloadThread"
             ).start()
 
-        btn_now = tk.Button(
+        btn_now = ctk.CTkButton(
             btn_row,
             text="Actualizar ahora",
             command=start_download,
-            bg=self.ACCENT,
-            fg="#0d1117",
-            activebackground="#79c0ff",
-            activeforeground="#0d1117",
-            font=("Segoe UI", 9, "bold"),
-            relief="flat",
-            padx=14,
-            pady=6,
-            cursor="hand2",
+            fg_color=self.ACCENT,
+            hover_color=self.ACCENT_HOVER,
+            text_color=self.ACCENT_TEXT,
+            font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
+            corner_radius=9,
+            height=34,
+            width=150,
         )
         btn_now.pack(side="right", padx=(0, 8))
 
         dlg.update_idletasks()
-        w, h = dlg.winfo_width(), dlg.winfo_height()
+        w, h = dlg.winfo_reqwidth(), dlg.winfo_reqheight()
         x = (dlg.winfo_screenwidth() - w) // 2
         y = (dlg.winfo_screenheight() - h) // 2
-        dlg.geometry(f"+{x}+{y}")
+        dlg.geometry(f"{w}x{h}+{x}+{y}")
 
     def show_status_window(self):
         if self._status_win and self._status_win.winfo_exists():
@@ -916,154 +1001,298 @@ class JavierDesktopApp:
             self._status_win.focus_force()
             return
 
-        win = tk.Toplevel(self.root)
+        # Sincronizar tema por si se cambió desde el panel web
+        tema_actual = javier_server.obtener_tema_ui()
+        if tema_actual != self._theme:
+            self._theme = tema_actual
+            ctk.set_appearance_mode(self._theme)
+
+        win = ctk.CTkToplevel(self.root)
         self._status_win = win
-        win.title(f"{APP_NAME} v{APP_VERSION} — Estado")
-        win.configure(bg=self.BG)
+        win.title(f"{APP_NAME} v{APP_VERSION}")
+        win.configure(fg_color=self.BG)
         win.resizable(False, False)
-        self._apply_window_icon(win)
+        win.after(250, lambda: self._apply_window_icon(win))
 
-        container = tk.Frame(win, bg=self.BG, padx=20, pady=18)
-        container.pack(fill="both", expand=True)
+        container = ctk.CTkFrame(win, fg_color="transparent")
+        container.pack(fill="both", expand=True, padx=18, pady=16)
 
-        header = tk.Frame(container, bg=self.BG)
-        header.pack(fill="x", pady=(0, 12))
-        tk.Label(
-            header,
+        # ---- Cabecera moderna ----
+        header = ctk.CTkFrame(container, fg_color="transparent")
+        header.pack(fill="x", pady=(0, 10))
+
+        brand_left = ctk.CTkFrame(header, fg_color="transparent")
+        brand_left.pack(side="left")
+
+        ctk.CTkLabel(
+            brand_left,
             text=APP_NAME,
-            bg=self.BG,
-            fg=self.ACCENT,
-            font=("Segoe UI", 16, "bold"),
+            text_color=self.ACCENT,
+            font=ctk.CTkFont(family="Segoe UI", size=20, weight="bold"),
         ).pack(side="left")
-        tk.Label(
-            header,
-            text=f"v{APP_VERSION}  •  {self._edition_label()}",
-            bg=self.BG,
-            fg=self.MUTED,
-            font=("Segoe UI", 9),
-        ).pack(side="right", pady=(6, 0))
 
-        # Tarjeta de estado y URLs
-        info_card = tk.Frame(
-            container,
-            bg=self.CARD,
-            highlightbackground=self.BORDER,
-            highlightthickness=1,
-            padx=14,
-            pady=12,
+        ctk.CTkLabel(
+            brand_left,
+            text=f"v{APP_VERSION} • {self._edition_label()}",
+            text_color=self.MUTED,
+            fg_color=self.CARD,
+            corner_radius=999,
+            font=ctk.CTkFont(family="Consolas", size=11, weight="bold"),
+            padx=10,
+            pady=3,
+        ).pack(side="left", padx=(10, 0))
+
+        header_right = ctk.CTkFrame(header, fg_color="transparent")
+        header_right.pack(side="right")
+
+        btn_theme = ctk.CTkButton(
+            header_right,
+            text="🌙 Oscuro" if self._theme == "light" else "☀️ Claro",
+            width=82,
+            height=28,
+            corner_radius=8,
+            fg_color=self.CARD,
+            hover_color=self.BTN_SEC_HOVER,
+            text_color=self.TEXT,
+            border_width=1,
+            border_color=self.BORDER,
+            font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
         )
-        info_card.pack(fill="x", pady=(0, 10))
+        btn_theme.configure(command=lambda: self._toggle_theme(btn_theme))
+        btn_theme.pack(side="left", padx=(0, 6))
+
+        ctk.CTkButton(
+            header_right,
+            text="? Ayuda",
+            width=68,
+            height=28,
+            corner_radius=8,
+            fg_color=self.CARD,
+            hover_color=self.BTN_SEC_HOVER,
+            text_color=self.ACCENT,
+            border_width=1,
+            border_color=self.BORDER,
+            font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
+            command=lambda: self._show_info_popup(
+                "¿Cómo funciona J.A.V.I.E.R.?",
+                "1. J.A.V.I.E.R. corre silenciosamente junto al reloj de Windows para que puedas monitorear y controlar tu PC desde tu celular.\n\n"
+                "2. Usa el botón 'Abrir Panel Web' o copia tu 'Link Global' para entrar desde cualquier navegador (incluso usando datos móviles fuera de casa).\n\n"
+                "3. Puedes cerrar esta ventana con la X: la app seguirá funcionando en segundo plano en la bandeja del sistema.",
+                parent=win,
+            ),
+        ).pack(side="left")
+
+        # ---- Pestañas: General y Avanzado ----
+        tabs = ctk.CTkTabview(
+            container,
+            width=470,
+            height=470,
+            corner_radius=14,
+            fg_color="transparent",
+            segmented_button_fg_color=self.CARD,
+            segmented_button_selected_color=self.ACCENT,
+            segmented_button_selected_hover_color=self.ACCENT_HOVER,
+            segmented_button_unselected_color=self.CARD,
+            segmented_button_unselected_hover_color=self.BTN_SEC_HOVER,
+            text_color=self.ACCENT_TEXT,
+            text_color_disabled=self.MUTED,
+        )
+        tabs.pack(fill="both", expand=True)
+        tab_general = tabs.add("General")
+        tab_avanzado = tabs.add("Avanzado")
 
         ip_lan = obtener_ip_local()
         local_url = f"http://127.0.0.1:{self.puerto}"
         lan_url = f"http://{ip_lan}:{self.puerto}"
 
-        estado_puerto = (
-            f"●  ONLINE en puerto {self.puerto} (puerto alternativo)"
-            if self._puerto_alternativo
-            else f"●  ONLINE en puerto {self.puerto}"
+        # ==================== PESTAÑA GENERAL ====================
+
+        # 1. Tarjeta de Estado + Telemetría en Vivo
+        status_card = ctk.CTkFrame(
+            tab_general,
+            fg_color=self.CARD,
+            border_width=1,
+            border_color=self.BORDER,
+            corner_radius=12,
         )
-        tk.Label(
-            info_card,
-            text=estado_puerto,
-            bg=self.CARD,
-            fg=self.GREEN,
-            font=("Segoe UI", 10, "bold"),
-        ).pack(anchor="w", pady=(0, 6))
+        status_card.pack(fill="x", pady=(6, 10))
 
-        tk.Label(
-            info_card,
-            text=f"Acceso en esta PC :  {local_url}",
-            bg=self.CARD,
-            fg=self.TEXT,
-            font=("Consolas", 9),
-        ).pack(anchor="w")
+        st_top = ctk.CTkFrame(status_card, fg_color="transparent")
+        st_top.pack(fill="x", padx=14, pady=(12, 8))
 
-        tk.Label(
-            info_card,
-            text=f"Acceso desde móvil:  {lan_url}",
-            bg=self.CARD,
-            fg=self.TEXT,
-            font=("Consolas", 9),
-        ).pack(anchor="w", pady=(2, 10))
-
-        url_btns = tk.Frame(info_card, bg=self.CARD)
-        url_btns.pack(fill="x")
-
-        tk.Button(
-            url_btns,
-            text="Abrir Panel Web",
-            command=lambda: webbrowser.open(local_url),
-            bg=self.ACCENT,
-            fg="#0d1117",
-            font=("Segoe UI", 9, "bold"),
-            relief="flat",
-            padx=12,
-            pady=5,
-            cursor="hand2",
+        estado_txt = (
+            f"●  ONLINE  •  Puerto {self.puerto} (alt.)"
+            if self._puerto_alternativo
+            else f"●  ONLINE  •  Puerto {self.puerto}"
+        )
+        ctk.CTkLabel(
+            st_top,
+            text=estado_txt,
+            text_color=self.GREEN,
+            font=ctk.CTkFont(family="Segoe UI", size=13, weight="bold"),
         ).pack(side="left")
 
-        copied_lbl = tk.Label(url_btns, text="", bg=self.CARD, fg=self.GREEN, font=("Segoe UI", 8))
+        # Mini telemetría en vivo (CPU / RAM / GPU)
+        metrics_row = ctk.CTkFrame(status_card, fg_color=self.CARD_SUBTLE, corner_radius=9)
+        metrics_row.pack(fill="x", padx=14, pady=(0, 10))
+        metrics_row.grid_columnconfigure((0, 1, 2), weight=1)
+
+        def _make_mini_metric(col, title, bar_color):
+            box = ctk.CTkFrame(metrics_row, fg_color="transparent")
+            box.grid(row=0, column=col, sticky="ew", padx=10, pady=8)
+            hdr = ctk.CTkFrame(box, fg_color="transparent")
+            hdr.pack(fill="x")
+            ctk.CTkLabel(
+                hdr,
+                text=title,
+                text_color=self.MUTED,
+                font=ctk.CTkFont(family="Segoe UI", size=10, weight="bold"),
+            ).pack(side="left")
+            val_lbl = ctk.CTkLabel(
+                hdr,
+                text="--%",
+                text_color=self.TEXT,
+                font=ctk.CTkFont(family="Consolas", size=11, weight="bold"),
+            )
+            val_lbl.pack(side="right")
+            bar = ctk.CTkProgressBar(box, height=6, corner_radius=3, progress_color=bar_color)
+            bar.set(0)
+            bar.pack(fill="x", pady=(4, 0))
+            return val_lbl, bar
+
+        cpu_lbl, cpu_bar = _make_mini_metric(0, "CPU", self.ACCENT)
+        ram_lbl, ram_bar = _make_mini_metric(1, "RAM", self.GREEN)
+        gpu_lbl, gpu_bar = _make_mini_metric(2, "GPU", self.WARN)
+
+        quick_btns = ctk.CTkFrame(status_card, fg_color="transparent")
+        quick_btns.pack(fill="x", padx=14, pady=(0, 12))
+
+        ctk.CTkButton(
+            quick_btns,
+            text="Abrir Panel Web",
+            command=lambda: webbrowser.open(local_url),
+            fg_color=self.ACCENT,
+            hover_color=self.ACCENT_HOVER,
+            text_color=self.ACCENT_TEXT,
+            font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
+            corner_radius=9,
+            height=34,
+        ).pack(side="left")
+
+        copied_lan_lbl = ctk.CTkLabel(
+            quick_btns,
+            text="",
+            text_color=self.GREEN,
+            font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
+        )
 
         def copy_lan():
             win.clipboard_clear()
             win.clipboard_append(lan_url)
-            copied_lbl.config(text="¡Copiada!")
-            win.after(1800, lambda: copied_lbl.config(text="") if win.winfo_exists() else None)
+            copied_lan_lbl.configure(text="¡Copiada!")
+            win.after(1800, lambda: copied_lan_lbl.configure(text="") if win.winfo_exists() else None)
 
-        tk.Button(
-            url_btns,
-            text="Copiar URL para Móvil",
+        ctk.CTkButton(
+            quick_btns,
+            text="Copiar URL Red Local",
             command=copy_lan,
-            bg="#21262d",
-            fg=self.TEXT,
-            font=("Segoe UI", 9),
-            relief="flat",
-            padx=12,
-            pady=5,
-            cursor="hand2",
-        ).pack(side="left", padx=(8, 6))
-        copied_lbl.pack(side="left")
+            fg_color=self.BTN_SEC,
+            hover_color=self.BTN_SEC_HOVER,
+            text_color=self.TEXT,
+            font=ctk.CTkFont(family="Segoe UI", size=12),
+            corner_radius=9,
+            height=34,
+        ).pack(side="left", padx=(8, 8))
+        copied_lan_lbl.pack(side="left")
 
-        # Tarjeta de Acceso Global (Cloudflare Tunnel HTTPS)
-        global_card = tk.Frame(
-            container,
-            bg=self.CARD,
-            highlightbackground=self.BORDER,
-            highlightthickness=1,
-            padx=14,
-            pady=12,
+        # 2. Tarjeta dinámica de PIN Inicial (oculta una vez configurado)
+        pin_card = ctk.CTkFrame(
+            tab_general,
+            fg_color=self.CARD_WARN,
+            border_width=1,
+            border_color=self.WARN,
+            corner_radius=12,
+        )
+        ctk.CTkLabel(
+            pin_card,
+            text="CONFIGURACIÓN INICIAL PENDIENTE",
+            text_color=self.WARN,
+            font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
+            anchor="w",
+        ).pack(fill="x", padx=14, pady=(10, 2))
+
+        pin_val_lbl = ctk.CTkLabel(
+            pin_card,
+            text="",
+            text_color=self.TEXT,
+            font=ctk.CTkFont(family="Consolas", size=22, weight="bold"),
+            anchor="w",
+        )
+        pin_val_lbl.pack(fill="x", padx=14, pady=(0, 6))
+
+        ctk.CTkButton(
+            pin_card,
+            text="Configurar Contraseña Ahora",
+            command=lambda: webbrowser.open(f"{local_url}/setup"),
+            fg_color=self.WARN,
+            hover_color="#e3a82b",
+            text_color="#090d14",
+            font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
+            corner_radius=9,
+            height=32,
+        ).pack(anchor="w", padx=14, pady=(0, 12))
+
+        # 3. Tarjeta de Acceso Global (Cloudflare HTTPS)
+        global_card = ctk.CTkFrame(
+            tab_general,
+            fg_color=self.CARD,
+            border_width=1,
+            border_color=self.BORDER,
+            corner_radius=12,
         )
         global_card.pack(fill="x", pady=(0, 10))
 
-        global_status_lbl = tk.Label(
-            global_card,
-            text="●  ACCESO GLOBAL (FUERA DE RED LOCAL)",
-            bg=self.CARD,
-            fg=self.MUTED,
-            font=("Segoe UI", 9, "bold"),
+        g_hdr = ctk.CTkFrame(global_card, fg_color="transparent")
+        g_hdr.pack(fill="x", padx=14, pady=(12, 6))
+
+        global_status_lbl = ctk.CTkLabel(
+            g_hdr,
+            text="●  ACCESO GLOBAL (FUERA DE CASA)",
+            text_color=self.MUTED,
+            font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
         )
-        global_status_lbl.pack(anchor="w", pady=(0, 6))
+        global_status_lbl.pack(side="left")
+
+        self._make_help_btn(
+            g_hdr,
+            "Acceso Global (Cloudflare HTTPS)",
+            "Crea un túnel cifrado HTTPS automático para que puedas controlar tu PC desde datos móviles o cualquier Wi-Fi sin abrir puertos en el router.\n\n"
+            "• Por seguridad, solo se activa cuando ya configuraste tu contraseña personal.\n"
+            "• Si pulsas 'Nuevo Link', el enlace anterior deja de funcionar de inmediato.",
+        ).pack(side="right")
 
         global_url_var = tk.StringVar(value="Iniciando...")
-        global_url_entry = tk.Entry(
+        global_url_entry = ctk.CTkEntry(
             global_card,
             textvariable=global_url_var,
             state="readonly",
-            readonlybackground=self.BG,
-            fg=self.ACCENT,
-            relief="flat",
-            font=("Consolas", 9),
-            width=46,
-            takefocus=0,
+            fg_color=self.CARD_SUBTLE,
+            border_color=self.BORDER,
+            text_color=self.ACCENT,
+            font=ctk.CTkFont(family="Consolas", size=11),
+            height=34,
+            corner_radius=8,
         )
-        global_url_entry.pack(fill="x", ipady=4, pady=(0, 8))
+        global_url_entry.pack(fill="x", padx=14, pady=(0, 10))
 
-        global_btns = tk.Frame(global_card, bg=self.CARD)
-        global_btns.pack(fill="x")
+        g_btns = ctk.CTkFrame(global_card, fg_color="transparent")
+        g_btns.pack(fill="x", padx=14, pady=(0, 12))
 
-        global_copied_lbl = tk.Label(
-            global_btns, text="", bg=self.CARD, fg=self.GREEN, font=("Segoe UI", 8)
+        global_copied_lbl = ctk.CTkLabel(
+            g_btns,
+            text="",
+            text_color=self.GREEN,
+            font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
         )
 
         def copy_global_url():
@@ -1071,8 +1300,8 @@ class JavierDesktopApp:
             if url and url.startswith("http"):
                 win.clipboard_clear()
                 win.clipboard_append(url)
-                global_copied_lbl.config(text="¡Copiado!")
-                win.after(1800, lambda: global_copied_lbl.config(text="") if win.winfo_exists() else None)
+                global_copied_lbl.configure(text="¡Copiado!")
+                win.after(1800, lambda: global_copied_lbl.configure(text="") if win.winfo_exists() else None)
 
         def open_global_url():
             url = self.tunnel.get_state().get("public_url")
@@ -1086,243 +1315,352 @@ class JavierDesktopApp:
             javier_server.actualizar_config_tunel(True)
             threading.Thread(target=self._restart_tunnel, daemon=True).start()
 
-        btn_copy_global = tk.Button(
-            global_btns,
-            text="Copiar Link Global",
+        btn_copy_global = ctk.CTkButton(
+            g_btns,
+            text="Copiar Link",
             command=copy_global_url,
-            bg=self.ACCENT,
-            fg="#0d1117",
-            font=("Segoe UI", 9, "bold"),
-            relief="flat",
-            padx=10,
-            pady=5,
-            cursor="hand2",
+            fg_color=self.ACCENT,
+            hover_color=self.ACCENT_HOVER,
+            text_color=self.ACCENT_TEXT,
+            font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
+            corner_radius=9,
+            height=32,
+            width=110,
         )
         btn_copy_global.pack(side="left")
 
-        btn_open_global = tk.Button(
-            global_btns,
+        btn_open_global = ctk.CTkButton(
+            g_btns,
             text="Abrir",
             command=open_global_url,
-            bg="#21262d",
-            fg=self.TEXT,
-            font=("Segoe UI", 9),
-            relief="flat",
-            padx=10,
-            pady=5,
-            cursor="hand2",
+            fg_color=self.BTN_SEC,
+            hover_color=self.BTN_SEC_HOVER,
+            text_color=self.TEXT,
+            corner_radius=9,
+            height=32,
+            width=72,
         )
         btn_open_global.pack(side="left", padx=(6, 0))
 
-        btn_regen_global = tk.Button(
-            global_btns,
+        btn_regen_global = ctk.CTkButton(
+            g_btns,
             text="Nuevo Link",
             command=regen_global_url,
-            bg="#21262d",
-            fg=self.TEXT,
-            font=("Segoe UI", 9),
-            relief="flat",
-            padx=10,
-            pady=5,
-            cursor="hand2",
+            fg_color=self.BTN_SEC,
+            hover_color=self.BTN_SEC_HOVER,
+            text_color=self.TEXT,
+            corner_radius=9,
+            height=32,
+            width=96,
         )
-        btn_regen_global.pack(side="left", padx=(6, 6))
+        btn_regen_global.pack(side="left", padx=(6, 8))
         global_copied_lbl.pack(side="left")
 
-        # Tarjeta dinámica de PIN inicial (solo si aún no está configurado)
-        pin_card = tk.Frame(
-            container,
-            bg="#1c2128",
-            highlightbackground=self.WARN,
-            highlightthickness=1,
-            padx=14,
-            pady=12,
+        # 4. Tarjeta de Interruptores (Switches)
+        opts_card = ctk.CTkFrame(
+            tab_general,
+            fg_color=self.CARD,
+            border_width=1,
+            border_color=self.BORDER,
+            corner_radius=12,
         )
-        tk.Label(
-            pin_card,
-            text="CONFIGURACIÓN INICIAL PENDIENTE",
-            bg="#1c2128",
-            fg=self.WARN,
-            font=("Segoe UI", 9, "bold"),
-        ).pack(anchor="w")
+        opts_card.pack(fill="x")
 
-        pin_val_lbl = tk.Label(
-            pin_card,
-            text="",
-            bg="#1c2128",
-            fg="#ffffff",
-            font=("Consolas", 18, "bold"),
+        self._startup_var.set(inicio_windows_activo())
+
+        sw1_row = ctk.CTkFrame(opts_card, fg_color="transparent")
+        sw1_row.pack(fill="x", padx=14, pady=(12, 6))
+
+        ctk.CTkSwitch(
+            sw1_row,
+            text="Iniciar automáticamente al encender Windows",
+            variable=self._startup_var,
+            command=lambda: activar_inicio_windows(self._startup_var.get()),
+            text_color=self.TEXT,
+            progress_color=self.ACCENT,
+            font=ctk.CTkFont(family="Segoe UI", size=12),
+        ).pack(side="left")
+
+        self._make_help_btn(
+            sw1_row,
+            "Inicio automático con Windows",
+            "Registra J.A.V.I.E.R. en el inicio de tu sesión de Windows para que arranque silenciosamente en segundo plano cada vez que enciendas tu PC.",
+        ).pack(side="right")
+
+        sw2_row = ctk.CTkFrame(opts_card, fg_color="transparent")
+        sw2_row.pack(fill="x", padx=14, pady=(4, 12))
+
+        ctk.CTkSwitch(
+            sw2_row,
+            text="Activar Acceso Global (Cloudflare HTTPS)",
+            variable=self._tunnel_var,
+            command=lambda: self._toggle_tunnel(self._tunnel_var.get(), notify=False),
+            text_color=self.TEXT,
+            progress_color=self.ACCENT,
+            font=ctk.CTkFont(family="Segoe UI", size=12),
+        ).pack(side="left")
+
+        self._make_help_btn(
+            sw2_row,
+            "Activar / Desactivar Acceso Global",
+            "Si lo desactivas, J.A.V.I.E.R. funcionará únicamente dentro del Wi-Fi de tu casa (red local) sin exponer ningún enlace externo.",
+        ).pack(side="right")
+
+        # ==================== PESTAÑA AVANZADO ====================
+
+        # A. Red Local y Puerto
+        net_card = ctk.CTkFrame(
+            tab_avanzado,
+            fg_color=self.CARD,
+            border_width=1,
+            border_color=self.BORDER,
+            corner_radius=12,
         )
-        pin_val_lbl.pack(anchor="w", pady=(4, 4))
+        net_card.pack(fill="x", pady=(6, 10))
 
-        tk.Label(
-            pin_card,
-            text="Ingresa este PIN al abrir el panel web para definir tu contraseña.",
-            bg="#1c2128",
-            fg=self.MUTED,
-            font=("Segoe UI", 8),
-        ).pack(anchor="w", pady=(0, 8))
+        net_hdr = ctk.CTkFrame(net_card, fg_color="transparent")
+        net_hdr.pack(fill="x", padx=14, pady=(12, 6))
+        ctk.CTkLabel(
+            net_hdr,
+            text="RED LOCAL Y SERVIDOR",
+            text_color=self.MUTED,
+            font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
+        ).pack(side="left")
+        self._make_help_btn(
+            net_hdr,
+            "Red Local y Puerto Exclusivo",
+            "J.A.V.I.E.R. usa enlace exclusivo de socket en Windows. Si el puerto 5001 ya está ocupado por otro programa, elige automáticamente un puerto libre (5002–5026).",
+        ).pack(side="right")
 
-        tk.Button(
-            pin_card,
-            text="Ir a Configuración Inicial",
-            command=lambda: webbrowser.open(f"{local_url}/setup"),
-            bg=self.WARN,
-            fg="#0d1117",
-            font=("Segoe UI", 9, "bold"),
-            relief="flat",
-            padx=12,
-            pady=5,
-            cursor="hand2",
-        ).pack(anchor="w")
+        for lbl_txt in (
+            f"Acceso local (esta PC) :  {local_url}",
+            f"Acceso red local (Wi-Fi):  {lan_url}",
+            f"Estado del puerto      :  {'Alternativo automático' if self._puerto_alternativo else 'Predeterminado'} ({self.puerto})",
+        ):
+            ctk.CTkLabel(
+                net_card,
+                text=lbl_txt,
+                text_color=self.TEXT,
+                font=ctk.CTkFont(family="Consolas", size=11),
+                anchor="w",
+            ).pack(fill="x", padx=14, pady=2)
+        ctk.CTkFrame(net_card, height=8, fg_color="transparent").pack()
 
-        def refresh_pin_and_tunnel():
+        # B. Configuración de Túnel / Dominio Fijo
+        tun_card = ctk.CTkFrame(
+            tab_avanzado,
+            fg_color=self.CARD,
+            border_width=1,
+            border_color=self.BORDER,
+            corner_radius=12,
+        )
+        tun_card.pack(fill="x", pady=(0, 10))
+
+        tun_hdr = ctk.CTkFrame(tun_card, fg_color="transparent")
+        tun_hdr.pack(fill="x", padx=14, pady=(12, 6))
+        ctk.CTkLabel(
+            tun_hdr,
+            text="TÚNEL Y CONFIGURACIÓN",
+            text_color=self.MUTED,
+            font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
+        ).pack(side="left")
+        self._make_help_btn(
+            tun_hdr,
+            "Túnel Rápido vs Dominio Fijo",
+            "Por defecto J.A.V.I.E.R. usa Cloudflare Quick Tunnel (sin cuenta ni registro).\n\n"
+            "Usuarios avanzados con dominio propio en Cloudflare Zero Trust pueden pegar su 'token' y 'dominio_fijo' en config/settings.json para mantener una URL fija permanente.",
+        ).pack(side="right")
+
+        tun_cfg = javier_server.obtener_config_tunel()
+        modo_tunel = "Túnel Fijo por Token" if tun_cfg.get("token") else "Cloudflare Quick Tunnel (automático)"
+        ctk.CTkLabel(
+            tun_card,
+            text=f"Modo actual:  {modo_tunel}",
+            text_color=self.TEXT,
+            font=ctk.CTkFont(family="Segoe UI", size=12),
+            anchor="w",
+        ).pack(fill="x", padx=14, pady=(0, 10))
+
+        def abrir_carpeta_datos():
+            data_dir = get_data_dir()
+            os.makedirs(data_dir, exist_ok=True)
+            os.startfile(data_dir)
+
+        ctk.CTkButton(
+            tun_card,
+            text="Abrir carpeta de datos y configuración",
+            command=abrir_carpeta_datos,
+            fg_color=self.BTN_SEC,
+            hover_color=self.BTN_SEC_HOVER,
+            text_color=self.TEXT,
+            corner_radius=9,
+            height=32,
+        ).pack(anchor="w", padx=14, pady=(0, 12))
+
+        # C. Diagnóstico
+        diag_card = ctk.CTkFrame(
+            tab_avanzado,
+            fg_color=self.CARD,
+            border_width=1,
+            border_color=self.BORDER,
+            corner_radius=12,
+        )
+        diag_card.pack(fill="x")
+
+        ctk.CTkLabel(
+            diag_card,
+            text="DIAGNÓSTICO",
+            text_color=self.MUTED,
+            font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
+            anchor="w",
+        ).pack(fill="x", padx=14, pady=(12, 8))
+
+        diag_btns = ctk.CTkFrame(diag_card, fg_color="transparent")
+        diag_btns.pack(fill="x", padx=14, pady=(0, 12))
+
+        ctk.CTkButton(
+            diag_btns,
+            text="Ver archivo de logs",
+            command=lambda: self.ui_queue.put(("open_logs", None)),
+            fg_color=self.BTN_SEC,
+            hover_color=self.BTN_SEC_HOVER,
+            text_color=self.TEXT,
+            corner_radius=9,
+            height=32,
+        ).pack(side="left")
+
+        ctk.CTkButton(
+            diag_btns,
+            text="Regenerar Túnel",
+            command=regen_global_url,
+            fg_color=self.BTN_SEC,
+            hover_color=self.BTN_SEC_HOVER,
+            text_color=self.TEXT,
+            corner_radius=9,
+            height=32,
+        ).pack(side="left", padx=(8, 0))
+
+        # ---- Pie de página ----
+        footer = ctk.CTkFrame(container, fg_color="transparent")
+        footer.pack(fill="x", pady=(12, 0))
+
+        ctk.CTkButton(
+            footer,
+            text="Buscar actualizaciones",
+            command=lambda: self._start_update_check(silent=False),
+            fg_color=self.CARD,
+            hover_color=self.BTN_SEC_HOVER,
+            text_color=self.TEXT,
+            border_width=1,
+            border_color=self.BORDER,
+            corner_radius=9,
+            height=34,
+        ).pack(side="left")
+
+        ctk.CTkButton(
+            footer,
+            text="Detener y Salir",
+            command=self.shutdown,
+            fg_color=self.RED_BG,
+            hover_color=self.RED_HOVER,
+            text_color=self.RED,
+            corner_radius=9,
+            height=34,
+            width=125,
+        ).pack(side="right")
+
+        # ---- Refresco periódico mientras la ventana está abierta ----
+        def poll_telemetry_async():
+            if self._telemetry_fetching:
+                return
+            self._telemetry_fetching = True
+
+            def _bg():
+                try:
+                    ok, datos = obtener_estado_sistema()
+                    if ok:
+                        self._latest_telemetry = datos
+                finally:
+                    self._telemetry_fetching = False
+
+            threading.Thread(target=_bg, daemon=True).start()
+
+        tick_count = {"n": 0}
+
+        def refresh_live_state():
             if not win.winfo_exists():
                 return
+
             configurado = javier_server.sistema_configurado()
             pin = javier_server.obtener_pin_setup()
             if not configurado and pin:
-                pin_val_lbl.config(text=f"PIN: {pin}")
+                pin_val_lbl.configure(text=f"PIN: {pin}")
                 if not pin_card.winfo_ismapped():
-                    pin_card.pack(fill="x", pady=(0, 10), before=opts_card)
+                    pin_card.pack(fill="x", pady=(0, 10), before=global_card)
             else:
                 if pin_card.winfo_ismapped():
                     pin_card.pack_forget()
 
             st = self.tunnel.get_state()
             if not configurado:
-                global_status_lbl.config(
-                    text="⚠  ACCESO GLOBAL EN ESPERA", fg=self.WARN
-                )
+                global_status_lbl.configure(text="⚠  ACCESO GLOBAL EN ESPERA", text_color=self.WARN)
                 global_url_var.set("Configura tu contraseña inicial para activar")
-                btn_copy_global.config(state="disabled")
-                btn_open_global.config(state="disabled")
-                btn_regen_global.config(state="disabled")
+                btn_copy_global.configure(state="disabled")
+                btn_open_global.configure(state="disabled")
+                btn_regen_global.configure(state="disabled")
             elif st["status"] == "online" and st.get("public_url"):
-                global_status_lbl.config(
-                    text="●  ACCESO GLOBAL ACTIVO (HTTPS)", fg=self.GREEN
-                )
+                global_status_lbl.configure(text="●  ACCESO GLOBAL ACTIVO (HTTPS)", text_color=self.GREEN)
                 global_url_var.set(st["public_url"])
-                btn_copy_global.config(state="normal")
-                btn_open_global.config(state="normal" if str(st["public_url"]).startswith("http") else "disabled")
-                btn_regen_global.config(state="normal")
+                btn_copy_global.configure(state="normal")
+                btn_open_global.configure(
+                    state="normal" if str(st["public_url"]).startswith("http") else "disabled"
+                )
+                btn_regen_global.configure(state="normal")
             elif st["status"] in ("downloading", "connecting"):
-                global_status_lbl.config(
-                    text="⟳  CONECTANDO ACCESO GLOBAL...", fg=self.WARN
-                )
+                global_status_lbl.configure(text="⟳  CONECTANDO ACCESO GLOBAL...", text_color=self.WARN)
                 global_url_var.set(st.get("detail") or "Conectando...")
-                btn_copy_global.config(state="disabled")
-                btn_open_global.config(state="disabled")
-                btn_regen_global.config(state="disabled")
+                btn_copy_global.configure(state="disabled")
+                btn_open_global.configure(state="disabled")
+                btn_regen_global.configure(state="disabled")
             elif st["status"] == "error":
-                global_status_lbl.config(
-                    text="✕  ERROR EN TÚNEL GLOBAL", fg=self.RED
-                )
+                global_status_lbl.configure(text="✕  ERROR EN TÚNEL GLOBAL", text_color=self.RED)
                 global_url_var.set(st.get("detail") or "Error de conexión")
-                btn_copy_global.config(state="disabled")
-                btn_open_global.config(state="disabled")
-                btn_regen_global.config(state="normal")
+                btn_copy_global.configure(state="disabled")
+                btn_open_global.configure(state="disabled")
+                btn_regen_global.configure(state="normal")
             else:
-                global_status_lbl.config(
-                    text="○  ACCESO GLOBAL DESACTIVADO", fg=self.MUTED
-                )
-                global_url_var.set("Activa la casilla inferior para generar un link público HTTPS")
-                btn_copy_global.config(state="disabled")
-                btn_open_global.config(state="disabled")
-                btn_regen_global.config(state="disabled")
+                global_status_lbl.configure(text="○  ACCESO GLOBAL DESACTIVADO", text_color=self.MUTED)
+                global_url_var.set("Activa el interruptor inferior para generar un link HTTPS")
+                btn_copy_global.configure(state="disabled")
+                btn_open_global.configure(state="disabled")
+                btn_regen_global.configure(state="disabled")
 
-            win.after(1000, refresh_pin_and_tunnel)
+            if self._latest_telemetry:
+                d = self._latest_telemetry
+                cpu = float(d.get("cpu_percent") or 0)
+                ram = float(d.get("ram_percent") or 0)
+                gpu = float(d.get("gpu_percent") or 0)
+                cpu_lbl.configure(text=f"{cpu:.0f}%")
+                cpu_bar.set(min(1.0, max(0.0, cpu / 100.0)))
+                ram_lbl.configure(text=f"{ram:.0f}%")
+                ram_bar.set(min(1.0, max(0.0, ram / 100.0)))
+                gpu_lbl.configure(text=f"{gpu:.0f}%")
+                gpu_bar.set(min(1.0, max(0.0, gpu / 100.0)))
 
-        # Tarjeta de opciones
-        opts_card = tk.Frame(
-            container,
-            bg=self.CARD,
-            highlightbackground=self.BORDER,
-            highlightthickness=1,
-            padx=14,
-            pady=10,
-        )
-        opts_card.pack(fill="x", pady=(0, 12))
+            if tick_count["n"] % 2 == 0:
+                poll_telemetry_async()
+            tick_count["n"] += 1
 
-        self._startup_var.set(inicio_windows_activo())
+            win.after(1000, refresh_live_state)
 
-        def on_toggle_startup():
-            activar_inicio_windows(self._startup_var.get())
-
-        tk.Checkbutton(
-            opts_card,
-            text="Iniciar automáticamente al encender Windows",
-            variable=self._startup_var,
-            command=on_toggle_startup,
-            bg=self.CARD,
-            fg=self.TEXT,
-            selectcolor=self.BG,
-            activebackground=self.CARD,
-            activeforeground=self.TEXT,
-            font=("Segoe UI", 9),
-            cursor="hand2",
-        ).pack(anchor="w")
-
-        tk.Checkbutton(
-            opts_card,
-            text="Activar Acceso Global (Cloudflare HTTPS fuera de la red local)",
-            variable=self._tunnel_var,
-            command=lambda: self._toggle_tunnel(self._tunnel_var.get(), notify=False),
-            bg=self.CARD,
-            fg=self.TEXT,
-            selectcolor=self.BG,
-            activebackground=self.CARD,
-            activeforeground=self.TEXT,
-            font=("Segoe UI", 9),
-            cursor="hand2",
-        ).pack(anchor="w", pady=(4, 0))
-
-        footer = tk.Frame(container, bg=self.BG)
-        footer.pack(fill="x")
-
-        tk.Button(
-            footer,
-            text="Buscar actualizaciones",
-            command=lambda: self._start_update_check(silent=False),
-            bg=self.CARD,
-            fg=self.TEXT,
-            relief="flat",
-            padx=10,
-            pady=6,
-            cursor="hand2",
-        ).pack(side="left")
-
-        tk.Button(
-            footer,
-            text="Ver Logs",
-            command=lambda: self.ui_queue.put(("open_logs", None)),
-            bg=self.CARD,
-            fg=self.TEXT,
-            relief="flat",
-            padx=10,
-            pady=6,
-            cursor="hand2",
-        ).pack(side="left", padx=(8, 0))
-
-        tk.Button(
-            footer,
-            text="Detener y Salir",
-            command=self.shutdown,
-            bg="#3b181c",
-            fg=self.RED,
-            relief="flat",
-            padx=10,
-            pady=6,
-            cursor="hand2",
-        ).pack(side="right")
-
-        refresh_pin_and_tunnel()
+        refresh_live_state()
         win.protocol("WM_DELETE_WINDOW", win.destroy)
         win.update_idletasks()
-        w, h = win.winfo_width(), win.winfo_height()
+        w = max(510, win.winfo_reqwidth())
+        h = max(600, win.winfo_reqheight())
         x = (win.winfo_screenwidth() - w) // 2
         y = (win.winfo_screenheight() - h) // 2
-        win.geometry(f"+{x}+{y}")
+        win.geometry(f"{w}x{h}+{x}+{y}")
 
     def shutdown(self):
         if self._shutting_down:

@@ -61,6 +61,11 @@ Puedes abrir `javier.bat` con doble clic para usar el menú interactivo o ejecut
 
 ## Changelog
 
+### v0.8.4
+- **Rediseño Completo de la App de Escritorio (`desktop_app.py`)**: Nueva interfaz moderna construida con **CustomTkinter** (tarjetas redondeadas, interruptores `CTkSwitch`, botones con hover y diálogo de actualización renovado con barra de progreso).
+- **Pestañas General y Avanzado + Pop-ups de Ayuda `(?)`**: Vista **General** limpia con mini telemetría en vivo (CPU/RAM/GPU mientras la ventana está abierta), tarjeta de Acceso Global y switches principales; pestaña **Avanzado** con datos de red local/puerto, modo de túnel, acceso directo a carpeta de datos y logs; además de botones `(?)` con explicaciones claras.
+- **Modo Claro y Oscuro Sincronizado**: Botón `☀️ / 🌙` en la cabecera de la app de escritorio sincronizado con la preferencia de tema del panel web (`config["ui"]["theme"]`).
+
 ### v0.8.3
 - **Rediseño Visual Responsivo y Temas Claro / Oscuro "Tech" (`static/css/styles.css`)**: Nueva interfaz adaptable para celulares, tablets y monitores de gran tamaño con alternancia instantánea entre modo oscuro y claro manteniendo la estética glassmorphism tecnológica en dashboard, login y setup.
 - **Tarjetas Interactivas, Ordenables y Fijables con Memoria (`templates/index.html`, `static/js/dashboard.js`, `main.py`)**: Arrastrar y soltar compatible con mouse y pantallas táctiles (`⋮⋮`), controles rápidos (`↑`/`↓`, `📌` fijar arriba, `▾` contraer), modal de ayuda rápida (`?`), y persistencia automática en navegador (`localStorage`) + servidor (`/api/ui-prefs`).

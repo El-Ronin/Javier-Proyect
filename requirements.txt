@@ -5,3 +5,4 @@ gputil
 setuptools
 wmi
 pywin32
+customtkinter

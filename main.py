@@ -114,6 +114,20 @@ def actualizar_config_tunel(activo):
     config["tunel"]["activo"] = bool(activo)
     guardar_configuracion(config)
 
+def obtener_tema_ui():
+    ui_cfg = config.get("ui")
+    if isinstance(ui_cfg, dict) and ui_cfg.get("theme") in ("dark", "light"):
+        return ui_cfg["theme"]
+    return "dark"
+
+def actualizar_tema_ui(theme):
+    global config
+    clean = "light" if theme == "light" else "dark"
+    prefs = _sanitizar_ui_prefs(config.get("ui"))
+    prefs["theme"] = clean
+    config["ui"] = prefs
+    guardar_configuracion(config)
+
 _login_fallos = {}
 _login_lock = threading.Lock()
 _LOGIN_MAX_INTENTOS = 5
