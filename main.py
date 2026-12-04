@@ -287,6 +287,20 @@ def _sanitizar_ui_prefs(raw):
         "collapsed": _limpiar_lista(raw.get("collapsed"), completar=False),
     }
 
+DESKTOP_UI_TOKEN = secrets.token_urlsafe(24)
+
+@app.route('/desktop')
+def desktop_ui():
+    remote = request.environ.get("REMOTE_ADDR", "")
+    token = request.args.get("k", "")
+    if (
+        remote not in ("127.0.0.1", "::1")
+        or es_peticion_tunel()
+        or not secrets.compare_digest(token, DESKTOP_UI_TOKEN)
+    ):
+        return "Acceso denegado.", 403
+    return render_template("desktop.html", version=APP_VERSION, theme=obtener_tema_ui())
+
 @app.route('/')
 @requerir_login
 def panel_control():

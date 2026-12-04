@@ -30,7 +30,10 @@ HIDDEN_IMPORTS = [
     "plugins.media",
     "plugins.telemetry",
     "plugins.tunnel",
-    "customtkinter",
+    "webview",
+    "webview.platforms.edgechromium",
+    "clr_loader",
+    "pythonnet",
 ]
 
 
@@ -99,8 +102,12 @@ def run_pyinstaller(onefile: bool, name: str, distpath: str) -> None:
         f"{os.path.join(REPO_ROOT, 'config', 'settings.example.json')}{os.pathsep}config",
         "--add-data",
         f"{ICON_FILE}{os.pathsep}assets",
-        "--collect-data",
-        "customtkinter",
+        "--collect-all",
+        "webview",
+        "--collect-all",
+        "clr_loader",
+        "--collect-all",
+        "pythonnet",
     ]
     for mod in HIDDEN_IMPORTS:
         cmd.extend(["--hidden-import", mod])

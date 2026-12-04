@@ -8,12 +8,11 @@ import socket
 import sys
 import threading
 import time
-import tkinter as tk
-from tkinter import messagebox
 import webbrowser
 
-import customtkinter as ctk
+import webview
 import win32api
+import win32clipboard
 import win32com.client
 import win32con
 import win32gui
@@ -150,6 +149,19 @@ def liberar_mutex_unico():
         _mutex_handle = None
 
 
+def copiar_portapapeles(texto: str) -> bool:
+    try:
+        win32clipboard.OpenClipboard()
+        try:
+            win32clipboard.EmptyClipboard()
+            win32clipboard.SetClipboardText(str(texto), win32clipboard.CF_UNICODETEXT)
+        finally:
+            win32clipboard.CloseClipboard()
+        return True
+    except Exception:
+        return False
+
+
 def obtener_ip_local() -> str:
     try:
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
@@ -171,27 +183,60 @@ def activar_inicio_windows(activar: bool) -> bool:
         return False
     if activar:
         os.makedirs(STARTUP_DIR, exist_ok=True)
-        shell = win32com.client.Dispatch("WScript.Shell")
-        acceso = shell.CreateShortCut(STARTUP_SHORTCUT)
-        if getattr(sys, "frozen", False):
-            acceso.Targetpath = os.path.abspath(sys.executable)
-            acceso.Arguments = "--background"
-        else:
-            pythonw = os.path.join(os.path.dirname(sys.executable), "pythonw.exe")
-            acceso.Targetpath = pythonw if os.path.exists(pythonw) else sys.executable
-            acceso.Arguments = f'"{os.path.abspath(__file__)}" --background'
-        acceso.WorkingDirectory = get_exe_dir()
-        acceso.Description = f"{APP_NAME} - Monitor y Control Remoto"
-        acceso.WindowStyle = 7
-        icon_path = get_icon_path()
-        if os.path.exists(icon_path):
-            acceso.IconLocation = icon_path
-        acceso.save()
+        import pythoncom
+
+        pythoncom.CoInitialize()
+        try:
+            shell = win32com.client.Dispatch("WScript.Shell")
+            acceso = shell.CreateShortCut(STARTUP_SHORTCUT)
+            if getattr(sys, "frozen", False):
+                acceso.Targetpath = os.path.abspath(sys.executable)
+                acceso.Arguments = "--background"
+            else:
+                pythonw = os.path.join(os.path.dirname(sys.executable), "pythonw.exe")
+                acceso.Targetpath = pythonw if os.path.exists(pythonw) else sys.executable
+                acceso.Arguments = f'"{os.path.abspath(__file__)}" --background'
+            acceso.WorkingDirectory = get_exe_dir()
+            acceso.Description = f"{APP_NAME} - Monitor y Control Remoto"
+            acceso.WindowStyle = 7
+            icon_path = get_icon_path()
+            if os.path.exists(icon_path):
+                acceso.IconLocation = icon_path
+            acceso.save()
+        finally:
+            pythoncom.CoUninitialize()
         return True
     else:
         if os.path.exists(STARTUP_SHORTCUT):
             os.remove(STARTUP_SHORTCUT)
         return False
+
+
+def _aplicar_estilo_ventana_win11(title: str):
+    try:
+        hwnd = win32gui.FindWindow(None, title)
+        if not hwnd:
+            return
+        # Esquinas redondeadas nativas en Windows 11 (DWMWA_WINDOW_CORNER_PREFERENCE = 33, DWMWCP_ROUND = 2)
+        preference = ctypes.c_int(2)
+        ctypes.windll.dwmapi.DwmSetWindowAttribute(
+            wintypes.HWND(hwnd),
+            wintypes.DWORD(33),
+            ctypes.byref(preference),
+            ctypes.sizeof(preference),
+        )
+        icon_path = get_icon_path()
+        if os.path.isfile(icon_path):
+            hicon_big = win32gui.LoadImage(
+                0, icon_path, win32con.IMAGE_ICON, 32, 32, win32con.LR_LOADFROMFILE
+            )
+            hicon_small = win32gui.LoadImage(
+                0, icon_path, win32con.IMAGE_ICON, 16, 16, win32con.LR_LOADFROMFILE
+            )
+            win32gui.SendMessage(hwnd, win32con.WM_SETICON, win32con.ICON_BIG, hicon_big)
+            win32gui.SendMessage(hwnd, win32con.WM_SETICON, win32con.ICON_SMALL, hicon_small)
+    except Exception:
+        pass
 
 
 class TrayIconThread(threading.Thread):
@@ -452,26 +497,74 @@ def seleccionar_puerto_libre(puerto_preferido: int) -> int:
             pass
 
 
-class JavierDesktopApp:
-    # Paleta dual (Light Tech, Dark Tech) coherente con styles.css
-    BG = ("#eaf0f7", "#090d14")
-    CARD = ("#ffffff", "#141a24")
-    CARD_SUBTLE = ("#f3f7fc", "#1c2432")
-    CARD_WARN = ("#fff8e6", "#1f1d14")
-    BORDER = ("#d4dfec", "#263143")
-    TEXT = ("#0f172a", "#e6edf3")
-    MUTED = ("#475569", "#8b949e")
-    ACCENT = ("#0969da", "#58a6ff")
-    ACCENT_HOVER = ("#0550ae", "#79c0ff")
-    ACCENT_TEXT = ("#ffffff", "#090d14")
-    BTN_SEC = ("#e8eff8", "#212a38")
-    BTN_SEC_HOVER = ("#d7e4f5", "#2d394c")
-    GREEN = ("#1a7f37", "#3fb950")
-    WARN = ("#bf8700", "#d29922")
-    RED = ("#cf222e", "#f85149")
-    RED_BG = ("#fde8e8", "#35171b")
-    RED_HOVER = ("#f9d0d0", "#4a1f25")
+class DesktopJSAPI:
+    def __init__(self, app: "JavierDesktopApp"):
+        self._app = app
 
+    def get_state(self) -> dict:
+        return self._app.build_state_snapshot()
+
+    def set_theme(self, theme: str) -> dict:
+        self._app.set_theme(theme)
+        return {"ok": True}
+
+    def set_startup(self, enabled: bool) -> dict:
+        activar_inicio_windows(bool(enabled))
+        return {"ok": True, "enabled": inicio_windows_activo()}
+
+    def set_tunnel(self, enabled: bool) -> dict:
+        self._app.toggle_tunnel(bool(enabled), notify=False)
+        return {"ok": True}
+
+    def regen_tunnel(self) -> dict:
+        self._app.regen_tunnel()
+        return {"ok": True}
+
+    def open_url(self, url: str) -> dict:
+        if url and str(url).startswith(("http://", "https://")):
+            webbrowser.open(str(url))
+        return {"ok": True}
+
+    def copy_text(self, text: str) -> dict:
+        return {"ok": copiar_portapapeles(str(text or ""))}
+
+    def open_logs(self) -> dict:
+        log_file = get_log_file()
+        if os.path.exists(log_file):
+            os.startfile(log_file)
+        return {"ok": True}
+
+    def open_data_dir(self) -> dict:
+        data_dir = get_data_dir()
+        os.makedirs(data_dir, exist_ok=True)
+        os.startfile(data_dir)
+        return {"ok": True}
+
+    def check_updates(self) -> dict:
+        return self._app.check_updates_sync()
+
+    def start_update(self) -> dict:
+        self._app.start_update_download()
+        return {"ok": True}
+
+    def dismiss_update(self) -> dict:
+        self._app.dismiss_update()
+        return {"ok": True}
+
+    def minimize_window(self) -> dict:
+        self._app.minimize_window()
+        return {"ok": True}
+
+    def hide_window(self) -> dict:
+        self._app.hide_window()
+        return {"ok": True}
+
+    def quit_app(self) -> dict:
+        threading.Thread(target=self._app.shutdown, daemon=True).start()
+        return {"ok": True}
+
+
+class JavierDesktopApp:
     def __init__(self, logger: logging.Logger, background: bool, updated: bool):
         self.logger = logger
         self.background = background
@@ -482,19 +575,16 @@ class JavierDesktopApp:
         self.quit_signal = os.path.join(self.log_dir, "quit.signal")
         self.show_signal = os.path.join(self.log_dir, "show_ui.signal")
         self._shutting_down = False
+        self._window = None
+        self._window_visible = False
+        self._window_title = f"{APP_NAME} v{APP_VERSION}"
+        self._lock = threading.Lock()
+        self._latest_telemetry = {}
         self._update_check_running = False
-        self._update_dialog = None
-        self._status_win = None
-        self._telemetry_fetching = False
-        self._latest_telemetry = None
+        self._update_info = None
+        self._update_ui = {"visible": False}
 
         self._theme = javier_server.obtener_tema_ui()
-        ctk.set_appearance_mode(self._theme)
-        ctk.set_default_color_theme("blue")
-
-        self.root = ctk.CTk()
-        self.root.withdraw()
-        self._apply_window_icon(self.root)
 
         self.host, puerto_preferido = javier_server.obtener_host_puerto()
         self.puerto = seleccionar_puerto_libre(puerto_preferido)
@@ -510,11 +600,6 @@ class JavierDesktopApp:
             self.server = _ExclusiveWSGIServer(self.host, self.puerto, javier_server.app)
         except (OSError, SystemExit) as exc:
             self.logger.error("No se pudo iniciar en puerto %s: %s", self.puerto, exc)
-            if not self.background:
-                messagebox.showerror(
-                    f"{APP_NAME} — Puerto ocupado",
-                    f"No se pudo iniciar el servidor porque el puerto {self.puerto} ya está siendo usado por otro proceso.\n\nCierra la otra instancia e inténtalo nuevamente.",
-                )
             raise SystemExit(1)
 
         self.server_thread = threading.Thread(
@@ -533,20 +618,26 @@ class JavierDesktopApp:
         )
 
         self.tunnel = CloudflareTunnelManager(self.logger)
-        tunel_cfg = javier_server.obtener_config_tunel()
-        self._tunnel_var = tk.BooleanVar(value=tunel_cfg.get("activo", True))
+        self._tunnel_enabled = javier_server.obtener_config_tunel().get("activo", True)
 
         self.tray = TrayIconThread(
             self.ui_queue,
             self.logger,
-            is_tunnel_enabled_fn=lambda: bool(self._tunnel_var.get()),
+            is_tunnel_enabled_fn=lambda: bool(self._tunnel_enabled),
         )
         self.tray.start()
 
-        self._startup_var = tk.BooleanVar(value=inicio_windows_activo())
-        if self._tunnel_var.get() and javier_server.sistema_configurado():
+        if self._tunnel_enabled and javier_server.sistema_configurado():
             self._start_tunnel()
-        self._setup_initial_ui_and_timers()
+
+        self.js_api = DesktopJSAPI(self)
+
+    def _edition_label(self) -> str:
+        if self.mode == "installed":
+            return "Instalada"
+        if self.mode == "portable":
+            return "Portable"
+        return "Desarrollo"
 
     def _start_tunnel(self):
         cfg = javier_server.obtener_config_tunel()
@@ -564,1103 +655,272 @@ class JavierDesktopApp:
             custom_hostname=cfg.get("dominio_fijo"),
         )
 
-    def _apply_window_icon(self, win: tk.Misc):
-        icon_path = get_icon_path()
-        if os.path.exists(icon_path):
-            try:
-                win.iconbitmap(icon_path)
-            except Exception:
-                pass
-
-    def _edition_label(self) -> str:
-        if self.mode == "installed":
-            return "Instalada"
-        if self.mode == "portable":
-            return "Portable"
-        return "Desarrollo"
-
-    def _toggle_theme(self, btn_ref=None):
-        self._theme = "light" if self._theme == "dark" else "dark"
-        ctk.set_appearance_mode(self._theme)
+    def set_theme(self, theme: str):
+        clean = "light" if theme == "light" else "dark"
+        self._theme = clean
         try:
-            javier_server.actualizar_tema_ui(self._theme)
+            javier_server.actualizar_tema_ui(clean)
         except Exception:
             pass
-        if btn_ref and btn_ref.winfo_exists():
-            btn_ref.configure(text="🌙 Oscuro" if self._theme == "light" else "☀️ Claro")
 
-    def _show_info_popup(self, title: str, message: str, parent=None):
-        dlg = ctk.CTkToplevel(parent or self.root)
-        dlg.title(title)
-        dlg.configure(fg_color=self.BG)
-        dlg.resizable(False, False)
-        dlg.attributes("-topmost", True)
-        dlg.after(250, lambda: self._apply_window_icon(dlg))
-
-        frame = ctk.CTkFrame(
-            dlg,
-            fg_color=self.CARD,
-            border_width=1,
-            border_color=self.BORDER,
-            corner_radius=14,
-        )
-        frame.pack(fill="both", expand=True, padx=16, pady=16)
-
-        ctk.CTkLabel(
-            frame,
-            text=title,
-            text_color=self.ACCENT,
-            font=ctk.CTkFont(family="Segoe UI", size=14, weight="bold"),
-            anchor="w",
-        ).pack(fill="x", padx=16, pady=(14, 8))
-
-        ctk.CTkLabel(
-            frame,
-            text=message,
-            text_color=self.TEXT,
-            font=ctk.CTkFont(family="Segoe UI", size=12),
-            justify="left",
-            wraplength=370,
-            anchor="w",
-        ).pack(fill="x", padx=16, pady=(0, 16))
-
-        ctk.CTkButton(
-            frame,
-            text="Entendido",
-            command=dlg.destroy,
-            fg_color=self.ACCENT,
-            hover_color=self.ACCENT_HOVER,
-            text_color=self.ACCENT_TEXT,
-            font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
-            corner_radius=9,
-            height=34,
-        ).pack(fill="x", padx=16, pady=(0, 14))
-
-        dlg.update_idletasks()
-        w, h = dlg.winfo_reqwidth(), dlg.winfo_reqheight()
-        x = (dlg.winfo_screenwidth() - w) // 2
-        y = (dlg.winfo_screenheight() - h) // 2
-        dlg.geometry(f"{w}x{h}+{x}+{y}")
-
-    def _make_help_btn(self, parent, title: str, message: str):
-        return ctk.CTkButton(
-            parent,
-            text="?",
-            width=24,
-            height=24,
-            corner_radius=12,
-            fg_color=self.BTN_SEC,
-            hover_color=self.BTN_SEC_HOVER,
-            text_color=self.ACCENT,
-            font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
-            command=lambda: self._show_info_popup(title, message, parent=parent.winfo_toplevel()),
-        )
-
-    def _setup_initial_ui_and_timers(self):
-        ip_lan = obtener_ip_local()
-        if self.updated:
-            self.tray.show_balloon(
-                APP_NAME,
-                f"Actualizado correctamente a v{APP_VERSION}. Servidor activo en puerto {self.puerto}.",
-            )
-            self.root.after(300, self.show_status_window)
-        elif not javier_server.sistema_configurado():
-            self.root.after(200, self.show_status_window)
-        elif not self.background:
-            self.tray.show_balloon(
-                APP_NAME,
-                f"Activo en segundo plano. Conecta tu móvil a http://{ip_lan}:{self.puerto}",
-            )
-
-        self.root.after(250, self._poll_queue_and_signals)
-        self.root.after(8000, lambda: self._start_update_check(silent=True))
-        self._schedule_periodic_update_check()
-
-    def _schedule_periodic_update_check(self):
-        if not self._shutting_down:
-            self.root.after(
-                6 * 60 * 60 * 1000,
-                lambda: (
-                    self._start_update_check(silent=True),
-                    self._schedule_periodic_update_check(),
-                ),
-            )
-
-    def _poll_queue_and_signals(self):
-        if self._shutting_down:
-            return
-
-        if os.path.exists(self.quit_signal):
-            try:
-                os.remove(self.quit_signal)
-            except OSError:
-                pass
-            self.shutdown()
-            return
-
-        if os.path.exists(self.show_signal):
-            try:
-                os.remove(self.show_signal)
-            except OSError:
-                pass
-            self.show_status_window()
-
-        if self._tunnel_var.get() and javier_server.sistema_configurado():
-            if self.tunnel.get_state()["status"] == "stopped":
-                self._start_tunnel()
-
-        while True:
-            try:
-                action, payload = self.ui_queue.get_nowait()
-            except queue.Empty:
-                break
-
-            if action == "show_status":
-                self.show_status_window()
-            elif action == "open_web":
-                webbrowser.open(f"http://127.0.0.1:{self.puerto}")
-            elif action == "copy_global":
-                st = self.tunnel.get_state()
-                url = st.get("public_url")
-                if url and url.startswith("http"):
-                    self.root.clipboard_clear()
-                    self.root.clipboard_append(url)
-                    self.tray.show_balloon(APP_NAME, f"Link global copiado:\n{url}")
-                else:
-                    self.tray.show_balloon(APP_NAME, f"Acceso global: {st.get('detail', 'No disponible')}")
-            elif action == "toggle_tunnel":
-                self._toggle_tunnel(not self._tunnel_var.get(), notify=True)
-            elif action == "manual_update_check":
-                self._start_update_check(silent=False)
-            elif action == "toggle_startup":
-                nuevo = not inicio_windows_activo()
-                activar_inicio_windows(nuevo)
-                self._startup_var.set(nuevo)
-                estado = "activado" if nuevo else "desactivado"
-                self.tray.show_balloon(APP_NAME, f"Inicio automático con Windows {estado}.")
-            elif action == "open_logs":
-                log_file = get_log_file()
-                if os.path.exists(log_file):
-                    os.startfile(log_file)
-                else:
-                    messagebox.showinfo(APP_NAME, "Aún no hay registros en logs.")
-            elif action == "update_check_done":
-                self._handle_update_check_result(payload)
-            elif action == "exit":
-                self.shutdown()
-                return
-
-        self.root.after(300, self._poll_queue_and_signals)
-
-    def _toggle_tunnel(self, activar: bool, notify: bool = False):
-        self._tunnel_var.set(bool(activar))
-        javier_server.actualizar_config_tunel(bool(activar))
-        if activar:
+    def toggle_tunnel(self, activar: bool, notify: bool = False):
+        self._tunnel_enabled = bool(activar)
+        javier_server.actualizar_config_tunel(self._tunnel_enabled)
+        if self._tunnel_enabled:
             if javier_server.sistema_configurado():
                 self._start_tunnel()
                 if notify:
                     self.tray.show_balloon(APP_NAME, "Acceso global Cloudflare activado.")
-            else:
-                if notify:
-                    self.tray.show_balloon(
-                        APP_NAME,
-                        "Configura tu contraseña inicial para activar el link global.",
-                    )
+            elif notify:
+                self.tray.show_balloon(
+                    APP_NAME,
+                    "Configura tu contraseña inicial para activar el link global.",
+                )
         else:
             self.tunnel.stop()
             if notify:
                 self.tray.show_balloon(APP_NAME, "Acceso global Cloudflare desactivado.")
 
-    def _start_update_check(self, silent: bool):
+    def regen_tunnel(self):
+        if not javier_server.sistema_configurado():
+            return
+        self._tunnel_enabled = True
+        javier_server.actualizar_config_tunel(True)
+        threading.Thread(target=self._restart_tunnel, daemon=True).start()
+
+    def build_state_snapshot(self) -> dict:
+        ip_lan = obtener_ip_local()
+        tun_cfg = javier_server.obtener_config_tunel()
+        modo_tunel = (
+            "Túnel Fijo por Token"
+            if tun_cfg.get("token")
+            else "Cloudflare Quick Tunnel (automático)"
+        )
+        with self._lock:
+            telemetry = dict(self._latest_telemetry)
+            upd = dict(self._update_ui)
+
+        return {
+            "version": APP_VERSION,
+            "edition": self._edition_label(),
+            "port": self.puerto,
+            "alt_port": self._puerto_alternativo,
+            "local_url": f"http://127.0.0.1:{self.puerto}",
+            "lan_url": f"http://{ip_lan}:{self.puerto}",
+            "configured": javier_server.sistema_configurado(),
+            "setup_pin": javier_server.obtener_pin_setup(),
+            "theme": javier_server.obtener_tema_ui(),
+            "startup_enabled": inicio_windows_activo(),
+            "tunnel_enabled": bool(self._tunnel_enabled),
+            "tunnel_mode": modo_tunel,
+            "tunnel": self.tunnel.get_state(),
+            "telemetry": telemetry,
+            "update": upd,
+        }
+
+    def show_window(self):
+        if not self._window:
+            return
+        self._window_visible = True
+        try:
+            self._window.show()
+            self._window.restore()
+            _aplicar_estilo_ventana_win11(self._window_title)
+        except Exception:
+            pass
+
+    def hide_window(self):
+        self._window_visible = False
+        if self._window:
+            try:
+                self._window.hide()
+            except Exception:
+                pass
+
+    def minimize_window(self):
+        if self._window:
+            try:
+                self._window.minimize()
+            except Exception:
+                pass
+
+    def check_updates_sync(self) -> dict:
+        res = updater.check_for_updates(APP_VERSION, self.mode)
+        if res.get("update_available"):
+            self._set_update_available(res, show_ui=True)
+            return {"update_available": True}
+        reason = res.get("reason")
+        if reason == "network_error":
+            return {"update_available": False, "message": f"No se pudo conectar con GitHub:\n{res.get('error', '')}"}
+        if reason == "asset_missing":
+            return {
+                "update_available": False,
+                "message": f"Existe la versión v{res.get('latest_version')}, pero aún no tiene el ejecutable de esta edición publicado.",
+            }
+        return {"update_available": False, "message": f"Ya estás usando la versión más reciente (v{APP_VERSION})."}
+
+    def _start_update_check_bg(self, silent: bool):
         if self._update_check_running:
-            if not silent:
-                self.tray.show_balloon(APP_NAME, "Ya hay una comprobación de actualizaciones en curso.")
             return
         self._update_check_running = True
 
         def worker():
-            res = updater.check_for_updates(APP_VERSION, self.mode)
-            res["silent"] = silent
-            self.ui_queue.put(("update_check_done", res))
+            try:
+                res = updater.check_for_updates(APP_VERSION, self.mode)
+                if res.get("update_available"):
+                    self._set_update_available(res, show_ui=True)
+                elif not silent:
+                    self.tray.show_balloon(
+                        APP_NAME, f"Ya estás en la versión más reciente (v{APP_VERSION})."
+                    )
+            finally:
+                self._update_check_running = False
 
         threading.Thread(target=worker, daemon=True, name="UpdateCheckThread").start()
 
-    def _handle_update_check_result(self, info: dict):
-        self._update_check_running = False
-        silent = info.get("silent", True)
-
-        if info.get("update_available"):
-            latest = info.get("latest_version")
-            self.logger.info("Nueva versión disponible en GitHub: v%s", latest)
-            self.tray.show_balloon(
-                f"{APP_NAME} — Actualización disponible",
-                f"Nueva versión v{latest} lista para descargar e instalar.",
-            )
-            self._show_update_dialog(info)
-            return
-
-        if silent:
-            return
-
-        reason = info.get("reason")
-        if reason == "network_error":
-            self._show_info_popup(
-                f"{APP_NAME} — Error de conexión",
-                f"No se pudo conectar con GitHub para comprobar actualizaciones.\n\nDetalle: {info.get('error', '')}",
-            )
-        elif reason == "asset_missing":
-            if messagebox.askyesno(
-                f"{APP_NAME} — Nueva versión v{info.get('latest_version')}",
-                f"Hay una versión más nueva (v{info.get('latest_version')}), pero aún no tiene el ejecutable '{self._edition_label()}' adjunto.\n\n¿Deseas abrir la página de releases en GitHub?",
-            ):
-                webbrowser.open(info.get("html_url", ""))
-        else:
-            self._show_info_popup(
-                f"{APP_NAME} — Todo al día",
-                f"Ya estás usando la versión más reciente disponible (v{APP_VERSION}).",
-            )
-
-    def _show_update_dialog(self, info: dict):
-        if self._update_dialog and self._update_dialog.winfo_exists():
-            self._update_dialog.lift()
-            self._update_dialog.focus_force()
-            return
-
-        dlg = ctk.CTkToplevel(self.root)
-        self._update_dialog = dlg
-        dlg.title(f"{APP_NAME} — Actualización disponible")
-        dlg.configure(fg_color=self.BG)
-        dlg.resizable(False, False)
-        dlg.attributes("-topmost", True)
-        dlg.after(250, lambda: self._apply_window_icon(dlg))
-
+    def _set_update_available(self, info: dict, show_ui: bool = True):
         latest = info.get("latest_version", "")
         notes = info.get("release_notes") or "Mejoras generales y correcciones."
-        if len(notes) > 420:
-            notes = notes[:417] + "..."
-
-        outer = ctk.CTkFrame(dlg, fg_color="transparent")
-        outer.pack(fill="both", expand=True, padx=18, pady=16)
-
-        ctk.CTkLabel(
-            outer,
-            text=f"Nueva versión disponible: v{latest}",
-            text_color=self.ACCENT,
-            font=ctk.CTkFont(family="Segoe UI", size=16, weight="bold"),
-            anchor="w",
-        ).pack(fill="x")
-
-        ctk.CTkLabel(
-            outer,
-            text=f"Versión actual: v{APP_VERSION}  •  Edición {self._edition_label()}",
-            text_color=self.MUTED,
-            font=ctk.CTkFont(family="Segoe UI", size=11),
-            anchor="w",
-        ).pack(fill="x", pady=(2, 12))
-
-        card = ctk.CTkFrame(
-            outer,
-            fg_color=self.CARD,
-            border_width=1,
-            border_color=self.BORDER,
-            corner_radius=12,
+        if len(notes) > 450:
+            notes = notes[:447] + "..."
+        self.logger.info("Nueva versión disponible en GitHub: v%s", latest)
+        with self._lock:
+            self._update_info = info
+            self._update_ui = {
+                "visible": True,
+                "current_version": APP_VERSION,
+                "latest_version": latest,
+                "release_notes": notes,
+                "downloading": False,
+                "progress": 0,
+                "status_text": "",
+                "error": "",
+            }
+        self.tray.show_balloon(
+            f"{APP_NAME} — Actualización disponible",
+            f"Nueva versión v{latest} lista para descargar e instalar.",
         )
-        card.pack(fill="x", pady=(0, 12))
+        if show_ui:
+            self.show_window()
 
-        ctk.CTkLabel(
-            card,
-            text="Novedades",
-            text_color=self.TEXT,
-            font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
-            anchor="w",
-        ).pack(fill="x", padx=14, pady=(10, 4))
+    def dismiss_update(self):
+        with self._lock:
+            self._update_ui["visible"] = False
 
-        ctk.CTkLabel(
-            card,
-            text=notes,
-            text_color=self.MUTED,
-            font=ctk.CTkFont(family="Segoe UI", size=11),
-            justify="left",
-            wraplength=370,
-            anchor="w",
-        ).pack(fill="x", padx=14, pady=(0, 12))
+    def start_update_download(self):
+        with self._lock:
+            info = self._update_info
+            if not info or self._update_ui.get("downloading"):
+                return
+            self._update_ui["downloading"] = True
+            self._update_ui["progress"] = 0
+            self._update_ui["status_text"] = "Conectando con GitHub Releases..."
+            self._update_ui["error"] = ""
 
-        ctk.CTkLabel(
-            outer,
-            text="¿Deseas descargar e instalar la actualización ahora?\nTu contraseña y preferencias se conservarán intactas.",
-            text_color=self.TEXT,
-            font=ctk.CTkFont(family="Segoe UI", size=12),
-            justify="left",
-            anchor="w",
-        ).pack(fill="x", pady=(0, 10))
+        def on_progress(done, total):
+            if total > 0:
+                pct = min(100.0, done * 100.0 / total)
+                mb_d = done / (1024 * 1024)
+                mb_t = total / (1024 * 1024)
+                with self._lock:
+                    self._update_ui["progress"] = pct
+                    self._update_ui["status_text"] = f"Descargando... {mb_d:.1f} / {mb_t:.1f} MB ({pct:.0f}%)"
 
-        progress_bar = ctk.CTkProgressBar(outer, height=10, corner_radius=6)
-        progress_bar.set(0)
-        status_var = tk.StringVar(value="")
-        status_lbl = ctk.CTkLabel(
-            outer,
-            textvariable=status_var,
-            text_color=self.MUTED,
-            font=ctk.CTkFont(family="Segoe UI", size=11),
-            anchor="w",
-        )
+        def worker():
+            try:
+                path = updater.download_update(info, progress_callback=on_progress)
+                with self._lock:
+                    self._update_ui["progress"] = 100
+                    self._update_ui["status_text"] = "Aplicando actualización y reiniciando..."
+                if self.mode == "installed":
+                    updater.apply_installed_update(path, self.shutdown)
+                else:
+                    updater.apply_portable_update(path, self.shutdown)
+            except Exception as exc:
+                self.logger.exception("Error descargando/aplicando actualización: %s", exc)
+                with self._lock:
+                    self._update_ui["downloading"] = False
+                    self._update_ui["error"] = str(exc)
 
-        btn_row = ctk.CTkFrame(outer, fg_color="transparent")
-        btn_row.pack(fill="x", pady=(6, 0))
+        threading.Thread(target=worker, daemon=True, name="UpdateDownloadThread").start()
 
-        btn_later = ctk.CTkButton(
-            btn_row,
-            text="Más tarde",
-            command=dlg.destroy,
-            fg_color=self.BTN_SEC,
-            hover_color=self.BTN_SEC_HOVER,
-            text_color=self.TEXT,
-            corner_radius=9,
-            height=34,
-            width=110,
-        )
-        btn_later.pack(side="right")
+    def _control_loop(self):
+        start_time = time.monotonic()
+        initial_upd_done = False
+        last_periodic_upd = start_time
+        last_telemetry = 0.0
 
-        def start_download():
-            btn_now.configure(state="disabled")
-            btn_later.configure(state="disabled")
-            progress_bar.pack(fill="x", pady=(2, 4))
-            status_lbl.pack(fill="x", pady=(0, 6))
-            status_var.set("Conectando con GitHub Releases...")
-
-            def on_progress(done, total):
-                if total > 0:
-                    frac = min(1.0, done / total)
-                    mb_done = done / (1024 * 1024)
-                    mb_tot = total / (1024 * 1024)
-                    dlg.after(
-                        0,
-                        lambda: (
-                            progress_bar.set(frac),
-                            status_var.set(f"Descargando... {mb_done:.1f} / {mb_tot:.1f} MB ({frac * 100:.0f}%)"),
-                        ),
-                    )
-
-            def download_worker():
+        while not self._shutting_down:
+            if os.path.exists(self.quit_signal):
                 try:
-                    downloaded_path = updater.download_update(info, progress_callback=on_progress)
-                    dlg.after(0, lambda: status_var.set("Aplicando actualización y reiniciando..."))
-                    if self.mode == "installed":
-                        updater.apply_installed_update(
-                            downloaded_path, lambda: self.root.after(150, self.shutdown)
-                        )
+                    os.remove(self.quit_signal)
+                except OSError:
+                    pass
+                self.shutdown()
+                return
+
+            if os.path.exists(self.show_signal):
+                try:
+                    os.remove(self.show_signal)
+                except OSError:
+                    pass
+                self.show_window()
+
+            if self._tunnel_enabled and javier_server.sistema_configurado():
+                if self.tunnel.get_state()["status"] == "stopped":
+                    self._start_tunnel()
+
+            while True:
+                try:
+                    action, _ = self.ui_queue.get_nowait()
+                except queue.Empty:
+                    break
+
+                if action == "show_status":
+                    self.show_window()
+                elif action == "open_web":
+                    webbrowser.open(f"http://127.0.0.1:{self.puerto}")
+                elif action == "copy_global":
+                    st = self.tunnel.get_state()
+                    url = st.get("public_url")
+                    if url and str(url).startswith("http"):
+                        copiar_portapapeles(url)
+                        self.tray.show_balloon(APP_NAME, f"Link global copiado:\n{url}")
                     else:
-                        updater.apply_portable_update(
-                            downloaded_path, lambda: self.root.after(150, self.shutdown)
-                        )
-                except Exception as exc:
-                    self.logger.exception("Error descargando/aplicando actualización: %s", exc)
-                    dlg.after(
-                        0,
-                        lambda: (
-                            btn_now.configure(state="normal"),
-                            btn_later.configure(state="normal"),
-                            status_var.set(""),
-                            progress_bar.pack_forget(),
-                            messagebox.showerror(
-                                f"{APP_NAME} — Error de actualización",
-                                f"No se pudo completar la actualización:\n{exc}",
-                                parent=dlg,
-                            ),
-                        ),
-                    )
-
-            threading.Thread(
-                target=download_worker, daemon=True, name="UpdateDownloadThread"
-            ).start()
-
-        btn_now = ctk.CTkButton(
-            btn_row,
-            text="Actualizar ahora",
-            command=start_download,
-            fg_color=self.ACCENT,
-            hover_color=self.ACCENT_HOVER,
-            text_color=self.ACCENT_TEXT,
-            font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
-            corner_radius=9,
-            height=34,
-            width=150,
-        )
-        btn_now.pack(side="right", padx=(0, 8))
-
-        dlg.update_idletasks()
-        w, h = dlg.winfo_reqwidth(), dlg.winfo_reqheight()
-        x = (dlg.winfo_screenwidth() - w) // 2
-        y = (dlg.winfo_screenheight() - h) // 2
-        dlg.geometry(f"{w}x{h}+{x}+{y}")
-
-    def show_status_window(self):
-        if self._status_win and self._status_win.winfo_exists():
-            self._status_win.deiconify()
-            self._status_win.lift()
-            self._status_win.focus_force()
-            return
-
-        # Sincronizar tema por si se cambió desde el panel web
-        tema_actual = javier_server.obtener_tema_ui()
-        if tema_actual != self._theme:
-            self._theme = tema_actual
-            ctk.set_appearance_mode(self._theme)
-
-        win = ctk.CTkToplevel(self.root)
-        self._status_win = win
-        win.title(f"{APP_NAME} v{APP_VERSION}")
-        win.configure(fg_color=self.BG)
-        win.resizable(False, False)
-        win.after(250, lambda: self._apply_window_icon(win))
-
-        container = ctk.CTkFrame(win, fg_color="transparent")
-        container.pack(fill="both", expand=True, padx=18, pady=16)
-
-        # ---- Cabecera moderna ----
-        header = ctk.CTkFrame(container, fg_color="transparent")
-        header.pack(fill="x", pady=(0, 10))
-
-        brand_left = ctk.CTkFrame(header, fg_color="transparent")
-        brand_left.pack(side="left")
-
-        ctk.CTkLabel(
-            brand_left,
-            text=APP_NAME,
-            text_color=self.ACCENT,
-            font=ctk.CTkFont(family="Segoe UI", size=20, weight="bold"),
-        ).pack(side="left")
-
-        ctk.CTkLabel(
-            brand_left,
-            text=f"v{APP_VERSION} • {self._edition_label()}",
-            text_color=self.MUTED,
-            fg_color=self.CARD,
-            corner_radius=999,
-            font=ctk.CTkFont(family="Consolas", size=11, weight="bold"),
-            padx=10,
-            pady=3,
-        ).pack(side="left", padx=(10, 0))
-
-        header_right = ctk.CTkFrame(header, fg_color="transparent")
-        header_right.pack(side="right")
-
-        btn_theme = ctk.CTkButton(
-            header_right,
-            text="🌙 Oscuro" if self._theme == "light" else "☀️ Claro",
-            width=82,
-            height=28,
-            corner_radius=8,
-            fg_color=self.CARD,
-            hover_color=self.BTN_SEC_HOVER,
-            text_color=self.TEXT,
-            border_width=1,
-            border_color=self.BORDER,
-            font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
-        )
-        btn_theme.configure(command=lambda: self._toggle_theme(btn_theme))
-        btn_theme.pack(side="left", padx=(0, 6))
-
-        ctk.CTkButton(
-            header_right,
-            text="? Ayuda",
-            width=68,
-            height=28,
-            corner_radius=8,
-            fg_color=self.CARD,
-            hover_color=self.BTN_SEC_HOVER,
-            text_color=self.ACCENT,
-            border_width=1,
-            border_color=self.BORDER,
-            font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
-            command=lambda: self._show_info_popup(
-                "¿Cómo funciona J.A.V.I.E.R.?",
-                "1. J.A.V.I.E.R. corre silenciosamente junto al reloj de Windows para que puedas monitorear y controlar tu PC desde tu celular.\n\n"
-                "2. Usa el botón 'Abrir Panel Web' o copia tu 'Link Global' para entrar desde cualquier navegador (incluso usando datos móviles fuera de casa).\n\n"
-                "3. Puedes cerrar esta ventana con la X: la app seguirá funcionando en segundo plano en la bandeja del sistema.",
-                parent=win,
-            ),
-        ).pack(side="left")
-
-        # ---- Pestañas: General y Avanzado ----
-        tabs = ctk.CTkTabview(
-            container,
-            width=470,
-            height=470,
-            corner_radius=14,
-            fg_color="transparent",
-            segmented_button_fg_color=self.CARD,
-            segmented_button_selected_color=self.ACCENT,
-            segmented_button_selected_hover_color=self.ACCENT_HOVER,
-            segmented_button_unselected_color=self.CARD,
-            segmented_button_unselected_hover_color=self.BTN_SEC_HOVER,
-            text_color=self.ACCENT_TEXT,
-            text_color_disabled=self.MUTED,
-        )
-        tabs.pack(fill="both", expand=True)
-        tab_general = tabs.add("General")
-        tab_avanzado = tabs.add("Avanzado")
-
-        ip_lan = obtener_ip_local()
-        local_url = f"http://127.0.0.1:{self.puerto}"
-        lan_url = f"http://{ip_lan}:{self.puerto}"
-
-        # ==================== PESTAÑA GENERAL ====================
-
-        # 1. Tarjeta de Estado + Telemetría en Vivo
-        status_card = ctk.CTkFrame(
-            tab_general,
-            fg_color=self.CARD,
-            border_width=1,
-            border_color=self.BORDER,
-            corner_radius=12,
-        )
-        status_card.pack(fill="x", pady=(6, 10))
-
-        st_top = ctk.CTkFrame(status_card, fg_color="transparent")
-        st_top.pack(fill="x", padx=14, pady=(12, 8))
-
-        estado_txt = (
-            f"●  ONLINE  •  Puerto {self.puerto} (alt.)"
-            if self._puerto_alternativo
-            else f"●  ONLINE  •  Puerto {self.puerto}"
-        )
-        ctk.CTkLabel(
-            st_top,
-            text=estado_txt,
-            text_color=self.GREEN,
-            font=ctk.CTkFont(family="Segoe UI", size=13, weight="bold"),
-        ).pack(side="left")
-
-        # Mini telemetría en vivo (CPU / RAM / GPU)
-        metrics_row = ctk.CTkFrame(status_card, fg_color=self.CARD_SUBTLE, corner_radius=9)
-        metrics_row.pack(fill="x", padx=14, pady=(0, 10))
-        metrics_row.grid_columnconfigure((0, 1, 2), weight=1)
-
-        def _make_mini_metric(col, title, bar_color):
-            box = ctk.CTkFrame(metrics_row, fg_color="transparent")
-            box.grid(row=0, column=col, sticky="ew", padx=10, pady=8)
-            hdr = ctk.CTkFrame(box, fg_color="transparent")
-            hdr.pack(fill="x")
-            ctk.CTkLabel(
-                hdr,
-                text=title,
-                text_color=self.MUTED,
-                font=ctk.CTkFont(family="Segoe UI", size=10, weight="bold"),
-            ).pack(side="left")
-            val_lbl = ctk.CTkLabel(
-                hdr,
-                text="--%",
-                text_color=self.TEXT,
-                font=ctk.CTkFont(family="Consolas", size=11, weight="bold"),
-            )
-            val_lbl.pack(side="right")
-            bar = ctk.CTkProgressBar(box, height=6, corner_radius=3, progress_color=bar_color)
-            bar.set(0)
-            bar.pack(fill="x", pady=(4, 0))
-            return val_lbl, bar
-
-        cpu_lbl, cpu_bar = _make_mini_metric(0, "CPU", self.ACCENT)
-        ram_lbl, ram_bar = _make_mini_metric(1, "RAM", self.GREEN)
-        gpu_lbl, gpu_bar = _make_mini_metric(2, "GPU", self.WARN)
-
-        quick_btns = ctk.CTkFrame(status_card, fg_color="transparent")
-        quick_btns.pack(fill="x", padx=14, pady=(0, 12))
-
-        ctk.CTkButton(
-            quick_btns,
-            text="Abrir Panel Web",
-            command=lambda: webbrowser.open(local_url),
-            fg_color=self.ACCENT,
-            hover_color=self.ACCENT_HOVER,
-            text_color=self.ACCENT_TEXT,
-            font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
-            corner_radius=9,
-            height=34,
-        ).pack(side="left")
-
-        copied_lan_lbl = ctk.CTkLabel(
-            quick_btns,
-            text="",
-            text_color=self.GREEN,
-            font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
-        )
-
-        def copy_lan():
-            win.clipboard_clear()
-            win.clipboard_append(lan_url)
-            copied_lan_lbl.configure(text="¡Copiada!")
-            win.after(1800, lambda: copied_lan_lbl.configure(text="") if win.winfo_exists() else None)
-
-        ctk.CTkButton(
-            quick_btns,
-            text="Copiar URL Red Local",
-            command=copy_lan,
-            fg_color=self.BTN_SEC,
-            hover_color=self.BTN_SEC_HOVER,
-            text_color=self.TEXT,
-            font=ctk.CTkFont(family="Segoe UI", size=12),
-            corner_radius=9,
-            height=34,
-        ).pack(side="left", padx=(8, 8))
-        copied_lan_lbl.pack(side="left")
-
-        # 2. Tarjeta dinámica de PIN Inicial (oculta una vez configurado)
-        pin_card = ctk.CTkFrame(
-            tab_general,
-            fg_color=self.CARD_WARN,
-            border_width=1,
-            border_color=self.WARN,
-            corner_radius=12,
-        )
-        ctk.CTkLabel(
-            pin_card,
-            text="CONFIGURACIÓN INICIAL PENDIENTE",
-            text_color=self.WARN,
-            font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
-            anchor="w",
-        ).pack(fill="x", padx=14, pady=(10, 2))
-
-        pin_val_lbl = ctk.CTkLabel(
-            pin_card,
-            text="",
-            text_color=self.TEXT,
-            font=ctk.CTkFont(family="Consolas", size=22, weight="bold"),
-            anchor="w",
-        )
-        pin_val_lbl.pack(fill="x", padx=14, pady=(0, 6))
-
-        ctk.CTkButton(
-            pin_card,
-            text="Configurar Contraseña Ahora",
-            command=lambda: webbrowser.open(f"{local_url}/setup"),
-            fg_color=self.WARN,
-            hover_color="#e3a82b",
-            text_color="#090d14",
-            font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
-            corner_radius=9,
-            height=32,
-        ).pack(anchor="w", padx=14, pady=(0, 12))
-
-        # 3. Tarjeta de Acceso Global (Cloudflare HTTPS)
-        global_card = ctk.CTkFrame(
-            tab_general,
-            fg_color=self.CARD,
-            border_width=1,
-            border_color=self.BORDER,
-            corner_radius=12,
-        )
-        global_card.pack(fill="x", pady=(0, 10))
-
-        g_hdr = ctk.CTkFrame(global_card, fg_color="transparent")
-        g_hdr.pack(fill="x", padx=14, pady=(12, 6))
-
-        global_status_lbl = ctk.CTkLabel(
-            g_hdr,
-            text="●  ACCESO GLOBAL (FUERA DE CASA)",
-            text_color=self.MUTED,
-            font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
-        )
-        global_status_lbl.pack(side="left")
-
-        self._make_help_btn(
-            g_hdr,
-            "Acceso Global (Cloudflare HTTPS)",
-            "Crea un túnel cifrado HTTPS automático para que puedas controlar tu PC desde datos móviles o cualquier Wi-Fi sin abrir puertos en el router.\n\n"
-            "• Por seguridad, solo se activa cuando ya configuraste tu contraseña personal.\n"
-            "• Si pulsas 'Nuevo Link', el enlace anterior deja de funcionar de inmediato.",
-        ).pack(side="right")
-
-        global_url_var = tk.StringVar(value="Iniciando...")
-        global_url_entry = ctk.CTkEntry(
-            global_card,
-            textvariable=global_url_var,
-            state="readonly",
-            fg_color=self.CARD_SUBTLE,
-            border_color=self.BORDER,
-            text_color=self.ACCENT,
-            font=ctk.CTkFont(family="Consolas", size=11),
-            height=34,
-            corner_radius=8,
-        )
-        global_url_entry.pack(fill="x", padx=14, pady=(0, 10))
-
-        g_btns = ctk.CTkFrame(global_card, fg_color="transparent")
-        g_btns.pack(fill="x", padx=14, pady=(0, 12))
-
-        global_copied_lbl = ctk.CTkLabel(
-            g_btns,
-            text="",
-            text_color=self.GREEN,
-            font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
-        )
-
-        def copy_global_url():
-            url = self.tunnel.get_state().get("public_url")
-            if url and url.startswith("http"):
-                win.clipboard_clear()
-                win.clipboard_append(url)
-                global_copied_lbl.configure(text="¡Copiado!")
-                win.after(1800, lambda: global_copied_lbl.configure(text="") if win.winfo_exists() else None)
-
-        def open_global_url():
-            url = self.tunnel.get_state().get("public_url")
-            if url and url.startswith("http"):
-                webbrowser.open(url)
-
-        def regen_global_url():
-            if not javier_server.sistema_configurado():
-                return
-            self._tunnel_var.set(True)
-            javier_server.actualizar_config_tunel(True)
-            threading.Thread(target=self._restart_tunnel, daemon=True).start()
-
-        btn_copy_global = ctk.CTkButton(
-            g_btns,
-            text="Copiar Link",
-            command=copy_global_url,
-            fg_color=self.ACCENT,
-            hover_color=self.ACCENT_HOVER,
-            text_color=self.ACCENT_TEXT,
-            font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
-            corner_radius=9,
-            height=32,
-            width=110,
-        )
-        btn_copy_global.pack(side="left")
-
-        btn_open_global = ctk.CTkButton(
-            g_btns,
-            text="Abrir",
-            command=open_global_url,
-            fg_color=self.BTN_SEC,
-            hover_color=self.BTN_SEC_HOVER,
-            text_color=self.TEXT,
-            corner_radius=9,
-            height=32,
-            width=72,
-        )
-        btn_open_global.pack(side="left", padx=(6, 0))
-
-        btn_regen_global = ctk.CTkButton(
-            g_btns,
-            text="Nuevo Link",
-            command=regen_global_url,
-            fg_color=self.BTN_SEC,
-            hover_color=self.BTN_SEC_HOVER,
-            text_color=self.TEXT,
-            corner_radius=9,
-            height=32,
-            width=96,
-        )
-        btn_regen_global.pack(side="left", padx=(6, 8))
-        global_copied_lbl.pack(side="left")
-
-        # 4. Tarjeta de Interruptores (Switches)
-        opts_card = ctk.CTkFrame(
-            tab_general,
-            fg_color=self.CARD,
-            border_width=1,
-            border_color=self.BORDER,
-            corner_radius=12,
-        )
-        opts_card.pack(fill="x")
-
-        self._startup_var.set(inicio_windows_activo())
-
-        sw1_row = ctk.CTkFrame(opts_card, fg_color="transparent")
-        sw1_row.pack(fill="x", padx=14, pady=(12, 6))
-
-        ctk.CTkSwitch(
-            sw1_row,
-            text="Iniciar automáticamente al encender Windows",
-            variable=self._startup_var,
-            command=lambda: activar_inicio_windows(self._startup_var.get()),
-            text_color=self.TEXT,
-            progress_color=self.ACCENT,
-            font=ctk.CTkFont(family="Segoe UI", size=12),
-        ).pack(side="left")
-
-        self._make_help_btn(
-            sw1_row,
-            "Inicio automático con Windows",
-            "Registra J.A.V.I.E.R. en el inicio de tu sesión de Windows para que arranque silenciosamente en segundo plano cada vez que enciendas tu PC.",
-        ).pack(side="right")
-
-        sw2_row = ctk.CTkFrame(opts_card, fg_color="transparent")
-        sw2_row.pack(fill="x", padx=14, pady=(4, 12))
-
-        ctk.CTkSwitch(
-            sw2_row,
-            text="Activar Acceso Global (Cloudflare HTTPS)",
-            variable=self._tunnel_var,
-            command=lambda: self._toggle_tunnel(self._tunnel_var.get(), notify=False),
-            text_color=self.TEXT,
-            progress_color=self.ACCENT,
-            font=ctk.CTkFont(family="Segoe UI", size=12),
-        ).pack(side="left")
-
-        self._make_help_btn(
-            sw2_row,
-            "Activar / Desactivar Acceso Global",
-            "Si lo desactivas, J.A.V.I.E.R. funcionará únicamente dentro del Wi-Fi de tu casa (red local) sin exponer ningún enlace externo.",
-        ).pack(side="right")
-
-        # ==================== PESTAÑA AVANZADO ====================
-
-        # A. Red Local y Puerto
-        net_card = ctk.CTkFrame(
-            tab_avanzado,
-            fg_color=self.CARD,
-            border_width=1,
-            border_color=self.BORDER,
-            corner_radius=12,
-        )
-        net_card.pack(fill="x", pady=(6, 10))
-
-        net_hdr = ctk.CTkFrame(net_card, fg_color="transparent")
-        net_hdr.pack(fill="x", padx=14, pady=(12, 6))
-        ctk.CTkLabel(
-            net_hdr,
-            text="RED LOCAL Y SERVIDOR",
-            text_color=self.MUTED,
-            font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
-        ).pack(side="left")
-        self._make_help_btn(
-            net_hdr,
-            "Red Local y Puerto Exclusivo",
-            "J.A.V.I.E.R. usa enlace exclusivo de socket en Windows. Si el puerto 5001 ya está ocupado por otro programa, elige automáticamente un puerto libre (5002–5026).",
-        ).pack(side="right")
-
-        for lbl_txt in (
-            f"Acceso local (esta PC) :  {local_url}",
-            f"Acceso red local (Wi-Fi):  {lan_url}",
-            f"Estado del puerto      :  {'Alternativo automático' if self._puerto_alternativo else 'Predeterminado'} ({self.puerto})",
-        ):
-            ctk.CTkLabel(
-                net_card,
-                text=lbl_txt,
-                text_color=self.TEXT,
-                font=ctk.CTkFont(family="Consolas", size=11),
-                anchor="w",
-            ).pack(fill="x", padx=14, pady=2)
-        ctk.CTkFrame(net_card, height=8, fg_color="transparent").pack()
-
-        # B. Configuración de Túnel / Dominio Fijo
-        tun_card = ctk.CTkFrame(
-            tab_avanzado,
-            fg_color=self.CARD,
-            border_width=1,
-            border_color=self.BORDER,
-            corner_radius=12,
-        )
-        tun_card.pack(fill="x", pady=(0, 10))
-
-        tun_hdr = ctk.CTkFrame(tun_card, fg_color="transparent")
-        tun_hdr.pack(fill="x", padx=14, pady=(12, 6))
-        ctk.CTkLabel(
-            tun_hdr,
-            text="TÚNEL Y CONFIGURACIÓN",
-            text_color=self.MUTED,
-            font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
-        ).pack(side="left")
-        self._make_help_btn(
-            tun_hdr,
-            "Túnel Rápido vs Dominio Fijo",
-            "Por defecto J.A.V.I.E.R. usa Cloudflare Quick Tunnel (sin cuenta ni registro).\n\n"
-            "Usuarios avanzados con dominio propio en Cloudflare Zero Trust pueden pegar su 'token' y 'dominio_fijo' en config/settings.json para mantener una URL fija permanente.",
-        ).pack(side="right")
-
-        tun_cfg = javier_server.obtener_config_tunel()
-        modo_tunel = "Túnel Fijo por Token" if tun_cfg.get("token") else "Cloudflare Quick Tunnel (automático)"
-        ctk.CTkLabel(
-            tun_card,
-            text=f"Modo actual:  {modo_tunel}",
-            text_color=self.TEXT,
-            font=ctk.CTkFont(family="Segoe UI", size=12),
-            anchor="w",
-        ).pack(fill="x", padx=14, pady=(0, 10))
-
-        def abrir_carpeta_datos():
-            data_dir = get_data_dir()
-            os.makedirs(data_dir, exist_ok=True)
-            os.startfile(data_dir)
-
-        ctk.CTkButton(
-            tun_card,
-            text="Abrir carpeta de datos y configuración",
-            command=abrir_carpeta_datos,
-            fg_color=self.BTN_SEC,
-            hover_color=self.BTN_SEC_HOVER,
-            text_color=self.TEXT,
-            corner_radius=9,
-            height=32,
-        ).pack(anchor="w", padx=14, pady=(0, 12))
-
-        # C. Diagnóstico
-        diag_card = ctk.CTkFrame(
-            tab_avanzado,
-            fg_color=self.CARD,
-            border_width=1,
-            border_color=self.BORDER,
-            corner_radius=12,
-        )
-        diag_card.pack(fill="x")
-
-        ctk.CTkLabel(
-            diag_card,
-            text="DIAGNÓSTICO",
-            text_color=self.MUTED,
-            font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
-            anchor="w",
-        ).pack(fill="x", padx=14, pady=(12, 8))
-
-        diag_btns = ctk.CTkFrame(diag_card, fg_color="transparent")
-        diag_btns.pack(fill="x", padx=14, pady=(0, 12))
-
-        ctk.CTkButton(
-            diag_btns,
-            text="Ver archivo de logs",
-            command=lambda: self.ui_queue.put(("open_logs", None)),
-            fg_color=self.BTN_SEC,
-            hover_color=self.BTN_SEC_HOVER,
-            text_color=self.TEXT,
-            corner_radius=9,
-            height=32,
-        ).pack(side="left")
-
-        ctk.CTkButton(
-            diag_btns,
-            text="Regenerar Túnel",
-            command=regen_global_url,
-            fg_color=self.BTN_SEC,
-            hover_color=self.BTN_SEC_HOVER,
-            text_color=self.TEXT,
-            corner_radius=9,
-            height=32,
-        ).pack(side="left", padx=(8, 0))
-
-        # ---- Pie de página ----
-        footer = ctk.CTkFrame(container, fg_color="transparent")
-        footer.pack(fill="x", pady=(12, 0))
-
-        ctk.CTkButton(
-            footer,
-            text="Buscar actualizaciones",
-            command=lambda: self._start_update_check(silent=False),
-            fg_color=self.CARD,
-            hover_color=self.BTN_SEC_HOVER,
-            text_color=self.TEXT,
-            border_width=1,
-            border_color=self.BORDER,
-            corner_radius=9,
-            height=34,
-        ).pack(side="left")
-
-        ctk.CTkButton(
-            footer,
-            text="Detener y Salir",
-            command=self.shutdown,
-            fg_color=self.RED_BG,
-            hover_color=self.RED_HOVER,
-            text_color=self.RED,
-            corner_radius=9,
-            height=34,
-            width=125,
-        ).pack(side="right")
-
-        # ---- Refresco periódico mientras la ventana está abierta ----
-        def poll_telemetry_async():
-            if self._telemetry_fetching:
-                return
-            self._telemetry_fetching = True
-
-            def _bg():
-                try:
-                    ok, datos = obtener_estado_sistema()
-                    if ok:
+                        self.tray.show_balloon(APP_NAME, f"Acceso global: {st.get('detail', 'No disponible')}")
+                elif action == "toggle_tunnel":
+                    self.toggle_tunnel(not self._tunnel_enabled, notify=True)
+                elif action == "manual_update_check":
+                    self._start_update_check_bg(silent=False)
+                elif action == "toggle_startup":
+                    nuevo = not inicio_windows_activo()
+                    activar_inicio_windows(nuevo)
+                    estado = "activado" if nuevo else "desactivado"
+                    self.tray.show_balloon(APP_NAME, f"Inicio automático con Windows {estado}.")
+                elif action == "open_logs":
+                    log_file = get_log_file()
+                    if os.path.exists(log_file):
+                        os.startfile(log_file)
+                elif action == "exit":
+                    self.shutdown()
+                    return
+
+            now = time.monotonic()
+            if self._window_visible and (now - last_telemetry) >= 2.0:
+                last_telemetry = now
+                ok, datos = obtener_estado_sistema()
+                if ok:
+                    with self._lock:
                         self._latest_telemetry = datos
-                finally:
-                    self._telemetry_fetching = False
 
-            threading.Thread(target=_bg, daemon=True).start()
+            if not initial_upd_done and (now - start_time) >= 8.0:
+                initial_upd_done = True
+                self._start_update_check_bg(silent=True)
+            elif (now - last_periodic_upd) >= 6 * 3600:
+                last_periodic_upd = now
+                self._start_update_check_bg(silent=True)
 
-        tick_count = {"n": 0}
-
-        def refresh_live_state():
-            if not win.winfo_exists():
-                return
-
-            configurado = javier_server.sistema_configurado()
-            pin = javier_server.obtener_pin_setup()
-            if not configurado and pin:
-                pin_val_lbl.configure(text=f"PIN: {pin}")
-                if not pin_card.winfo_ismapped():
-                    pin_card.pack(fill="x", pady=(0, 10), before=global_card)
-            else:
-                if pin_card.winfo_ismapped():
-                    pin_card.pack_forget()
-
-            st = self.tunnel.get_state()
-            if not configurado:
-                global_status_lbl.configure(text="⚠  ACCESO GLOBAL EN ESPERA", text_color=self.WARN)
-                global_url_var.set("Configura tu contraseña inicial para activar")
-                btn_copy_global.configure(state="disabled")
-                btn_open_global.configure(state="disabled")
-                btn_regen_global.configure(state="disabled")
-            elif st["status"] == "online" and st.get("public_url"):
-                global_status_lbl.configure(text="●  ACCESO GLOBAL ACTIVO (HTTPS)", text_color=self.GREEN)
-                global_url_var.set(st["public_url"])
-                btn_copy_global.configure(state="normal")
-                btn_open_global.configure(
-                    state="normal" if str(st["public_url"]).startswith("http") else "disabled"
-                )
-                btn_regen_global.configure(state="normal")
-            elif st["status"] in ("downloading", "connecting"):
-                global_status_lbl.configure(text="⟳  CONECTANDO ACCESO GLOBAL...", text_color=self.WARN)
-                global_url_var.set(st.get("detail") or "Conectando...")
-                btn_copy_global.configure(state="disabled")
-                btn_open_global.configure(state="disabled")
-                btn_regen_global.configure(state="disabled")
-            elif st["status"] == "error":
-                global_status_lbl.configure(text="✕  ERROR EN TÚNEL GLOBAL", text_color=self.RED)
-                global_url_var.set(st.get("detail") or "Error de conexión")
-                btn_copy_global.configure(state="disabled")
-                btn_open_global.configure(state="disabled")
-                btn_regen_global.configure(state="normal")
-            else:
-                global_status_lbl.configure(text="○  ACCESO GLOBAL DESACTIVADO", text_color=self.MUTED)
-                global_url_var.set("Activa el interruptor inferior para generar un link HTTPS")
-                btn_copy_global.configure(state="disabled")
-                btn_open_global.configure(state="disabled")
-                btn_regen_global.configure(state="disabled")
-
-            if self._latest_telemetry:
-                d = self._latest_telemetry
-                cpu = float(d.get("cpu_percent") or 0)
-                ram = float(d.get("ram_percent") or 0)
-                gpu = float(d.get("gpu_percent") or 0)
-                cpu_lbl.configure(text=f"{cpu:.0f}%")
-                cpu_bar.set(min(1.0, max(0.0, cpu / 100.0)))
-                ram_lbl.configure(text=f"{ram:.0f}%")
-                ram_bar.set(min(1.0, max(0.0, ram / 100.0)))
-                gpu_lbl.configure(text=f"{gpu:.0f}%")
-                gpu_bar.set(min(1.0, max(0.0, gpu / 100.0)))
-
-            if tick_count["n"] % 2 == 0:
-                poll_telemetry_async()
-            tick_count["n"] += 1
-
-            win.after(1000, refresh_live_state)
-
-        refresh_live_state()
-        win.protocol("WM_DELETE_WINDOW", win.destroy)
-        win.update_idletasks()
-        w = max(510, win.winfo_reqwidth())
-        h = max(600, win.winfo_reqheight())
-        x = (win.winfo_screenwidth() - w) // 2
-        y = (win.winfo_screenheight() - h) // 2
-        win.geometry(f"{w}x{h}+{x}+{y}")
+            time.sleep(0.3)
 
     def shutdown(self):
         if self._shutting_down:
@@ -1680,14 +940,67 @@ class JavierDesktopApp:
         except Exception:
             pass
         try:
-            self.root.quit()
-            self.root.destroy()
+            if self._window:
+                self._window.destroy()
         except Exception:
             pass
         liberar_mutex_unico()
 
     def run(self):
-        self.root.mainloop()
+        start_hidden = self.background and javier_server.sistema_configurado() and not self.updated
+        self._window_visible = not start_hidden
+
+        bg_hex = "#eaf0f7" if self._theme == "light" else "#090d14"
+        desktop_url = f"http://127.0.0.1:{self.puerto}/desktop?k={javier_server.DESKTOP_UI_TOKEN}"
+
+        self._window = webview.create_window(
+            title=self._window_title,
+            url=desktop_url,
+            js_api=self.js_api,
+            width=500,
+            height=630,
+            resizable=False,
+            frameless=True,
+            easy_drag=False,
+            hidden=start_hidden,
+            background_color=bg_hex,
+        )
+
+        def on_closing():
+            if self._shutting_down:
+                return True
+            self.hide_window()
+            return False
+
+        def on_loaded():
+            if not start_hidden:
+                _aplicar_estilo_ventana_win11(self._window_title)
+            if self.updated:
+                self.tray.show_balloon(
+                    APP_NAME,
+                    f"Actualizado correctamente a v{APP_VERSION}. Servidor activo en puerto {self.puerto}.",
+                )
+            elif not self.background and javier_server.sistema_configurado():
+                ip_lan = obtener_ip_local()
+                self.tray.show_balloon(
+                    APP_NAME,
+                    f"Activo en segundo plano. Red local: http://{ip_lan}:{self.puerto}",
+                )
+
+        self._window.events.closing += on_closing
+        self._window.events.loaded += on_loaded
+
+        threading.Thread(
+            target=self._control_loop, daemon=True, name="ControlLoopThread"
+        ).start()
+
+        cache_dir = os.path.join(get_data_dir(), "webview_cache")
+        os.makedirs(cache_dir, exist_ok=True)
+        webview.start(
+            gui="edgechromium",
+            private_mode=False,
+            storage_path=cache_dir,
+        )
 
 
 def main():

@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="es" data-theme="{{ theme }}">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>J.A.V.I.E.R. v{{ version }}</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/desktop.css') }}">
+</head>
+<body>
+    <div class="app-shell">
+        <!-- Barra superior arrastrable personalizada -->
+        <header class="titlebar pywebview-drag-region">
+            <div class="titlebar-left">
+                <span class="pulse-dot" aria-hidden="true"></span>
+                <span class="brand-name">J.A.V.I.E.R.</span>
+                <span id="edition-pill" class="edition-pill">v{{ version }}</span>
+            </div>
+            <div class="titlebar-right no-drag">
+                <button type="button" id="btn-theme" class="tb-btn tb-btn-pill" title="Cambiar entre modo claro y oscuro">
+                    <span id="theme-icon" class="theme-icon">☀️</span>
+                    <span id="theme-text">Claro</span>
+                </button>
+                <button type="button" id="btn-help-main" class="tb-btn" title="¿Cómo funciona J.A.V.I.E.R.?">?</button>
+                <button type="button" id="btn-minimize" class="tb-btn" title="Minimizar">—</button>
+                <button type="button" id="btn-hide" class="tb-btn tb-btn-close" title="Ocultar en la bandeja del sistema">✕</button>
+            </div>
+        </header>
+
+        <!-- Selector de pestañas con píldora deslizante -->
+        <nav class="tabs-wrap">
+            <div class="tabs-track" role="tablist">
+                <div id="tab-slider" class="tab-slider"></div>
+                <button type="button" class="tab-btn is-active" data-tab="general" role="tab" aria-selected="true">General</button>
+                <button type="button" class="tab-btn" data-tab="advanced" role="tab" aria-selected="false">Avanzado</button>
+            </div>
+        </nav>
+
+        <!-- Contenido desplazable suave -->
+        <main class="content-area">
+            <!-- ==================== PESTAÑA GENERAL ==================== -->
+            <section id="panel-general" class="tab-panel is-active">
+                <!-- 1. Estado y Telemetría en Vivo -->
+                <div class="card">
+                    <div class="card-head">
+                        <span id="server-status" class="status-online">● ONLINE • Puerto 5001</span>
+                    </div>
+
+                    <div class="metrics-grid">
+                        <div class="metric-box">
+                            <div class="metric-head">
+                                <span class="metric-name">CPU</span>
+                                <span id="m-cpu-val" class="metric-num">--%</span>
+                            </div>
+                            <div class="bar-bg"><div id="m-cpu-bar" class="bar-fill bar-cpu"></div></div>
+                        </div>
+                        <div class="metric-box">
+                            <div class="metric-head">
+                                <span class="metric-name">RAM</span>
+                                <span id="m-ram-val" class="metric-num">--%</span>
+                            </div>
+                            <div class="bar-bg"><div id="m-ram-bar" class="bar-fill bar-ram"></div></div>
+                        </div>
+                        <div class="metric-box">
+                            <div class="metric-head">
+                                <span class="metric-name">GPU</span>
+                                <span id="m-gpu-val" class="metric-num">--%</span>
+                            </div>
+                            <div class="bar-bg"><div id="m-gpu-bar" class="bar-fill bar-gpu"></div></div>
+                        </div>
+                    </div>
+
+                    <div class="btn-row">
+                        <button type="button" id="btn-open-local" class="btn btn-primary">Abrir Panel Web</button>
+                        <button type="button" id="btn-copy-lan" class="btn btn-secondary">Copiar URL Red Local</button>
+                    </div>
+                </div>
+
+                <!-- 2. PIN Inicial (solo visible si falta configurar) -->
+                <div id="pin-card" class="card card-warn is-hidden">
+                    <div class="card-head">
+                        <span class="label-warn">CONFIGURACIÓN INICIAL PENDIENTE</span>
+                    </div>
+                    <div id="pin-value" class="pin-code">PIN: ------</div>
+                    <p class="card-desc">Ingresa este código en el navegador para definir tu contraseña personal.</p>
+                    <button type="button" id="btn-open-setup" class="btn btn-warn">Configurar Contraseña Ahora</button>
+                </div>
+
+                <!-- 3. Acceso Global (Cloudflare HTTPS) -->
+                <div class="card">
+                    <div class="card-head">
+                        <span id="global-status" class="status-muted">● ACCESO GLOBAL (FUERA DE CASA)</span>
+                        <button type="button" class="help-dot" data-help="global" title="Ayuda sobre Acceso Global">?</button>
+                    </div>
+                    <input id="global-url" class="url-field" type="text" readonly value="Iniciando...">
+                    <div class="btn-row">
+                        <button type="button" id="btn-copy-global" class="btn btn-primary" disabled>Copiar Link</button>
+                        <button type="button" id="btn-open-global" class="btn btn-secondary" disabled>Abrir</button>
+                        <button type="button" id="btn-regen-global" class="btn btn-secondary" disabled>Nuevo Link</button>
+                    </div>
+                </div>
+
+                <!-- 4. Interruptores modernos -->
+                <div class="card">
+                    <div class="switch-row">
+                        <label class="switch-label" for="sw-startup">
+                            <span>Iniciar automáticamente con Windows</span>
+                            <button type="button" class="help-dot" data-help="startup" title="Ayuda">?</button>
+                        </label>
+                        <label class="switch">
+                            <input type="checkbox" id="sw-startup">
+                            <span class="switch-track"><span class="switch-thumb"></span></span>
+                        </label>
+                    </div>
+                    <div class="divider"></div>
+                    <div class="switch-row">
+                        <label class="switch-label" for="sw-tunnel">
+                            <span>Activar Acceso Global (Cloudflare HTTPS)</span>
+                            <button type="button" class="help-dot" data-help="tunnel_toggle" title="Ayuda">?</button>
+                        </label>
+                        <label class="switch">
+                            <input type="checkbox" id="sw-tunnel">
+                            <span class="switch-track"><span class="switch-thumb"></span></span>
+                        </label>
+                    </div>
+                </div>
+            </section>
+
+            <!-- ==================== PESTAÑA AVANZADO ==================== -->
+            <section id="panel-advanced" class="tab-panel">
+                <div class="card">
+                    <div class="card-head">
+                        <span class="section-label">RED LOCAL Y SERVIDOR</span>
+                        <button type="button" class="help-dot" data-help="network" title="Ayuda">?</button>
+                    </div>
+                    <div class="kv-list">
+                        <div class="kv-row">
+                            <span class="kv-key">Acceso en esta PC</span>
+                            <span id="adv-local-url" class="kv-val">http://127.0.0.1:5001</span>
+                        </div>
+                        <div class="kv-row">
+                            <span class="kv-key">Acceso red Wi-Fi</span>
+                            <span id="adv-lan-url" class="kv-val">http://192.168.x.x:5001</span>
+                        </div>
+                        <div class="kv-row">
+                            <span class="kv-key">Estado del puerto</span>
+                            <span id="adv-port-mode" class="kv-val">Predeterminado (5001)</span>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="card">
+                    <div class="card-head">
+                        <span class="section-label">TÚNEL Y CONFIGURACIÓN</span>
+                        <button type="button" class="help-dot" data-help="custom_tunnel" title="Ayuda">?</button>
+                    </div>
+                    <p id="adv-tunnel-mode" class="card-desc">Modo actual: Cloudflare Quick Tunnel (automático)</p>
+                    <div class="btn-row">
+                        <button type="button" id="btn-open-data" class="btn btn-secondary">Abrir carpeta de datos</button>
+                    </div>
+                </div>
+
+                <div class="card">
+                    <div class="card-head">
+                        <span class="section-label">DIAGNÓSTICO</span>
+                    </div>
+                    <div class="btn-row">
+                        <button type="button" id="btn-open-logs" class="btn btn-secondary">Ver archivo de logs</button>
+                        <button type="button" id="btn-adv-regen" class="btn btn-secondary">Regenerar Túnel</button>
+                    </div>
+                </div>
+            </section>
+        </main>
+
+        <!-- Barra inferior fija -->
+        <footer class="footer-bar">
+            <button type="button" id="btn-check-updates" class="btn btn-ghost">Buscar actualizaciones</button>
+            <button type="button" id="btn-quit" class="btn btn-danger">Detener y Salir</button>
+        </footer>
+    </div>
+
+    <!-- Toast flotante animado -->
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+    <!-- Modal de Ayuda (?) -->
+    <div id="info-modal" class="modal-backdrop" aria-hidden="true">
+        <div class="modal-box">
+            <div class="modal-head">
+                <h3 id="info-modal-title">Información</h3>
+                <button type="button" id="btn-info-close" class="tb-btn">✕</button>
+            </div>
+            <p id="info-modal-body" class="modal-body"></p>
+            <button type="button" id="btn-info-ok" class="btn btn-primary btn-full">Entendido</button>
+        </div>
+    </div>
+
+    <!-- Modal de Actualización Disponible -->
+    <div id="update-modal" class="modal-backdrop" aria-hidden="true">
+        <div class="modal-box">
+            <div class="modal-head">
+                <h3 id="upd-title">Actualización disponible</h3>
+            </div>
+            <p id="upd-sub" class="modal-sub"></p>
+            <div id="upd-notes" class="upd-notes"></div>
+            <p class="modal-body" style="margin-bottom: 12px;">
+                ¿Deseas descargar e instalar la actualización ahora? Tu contraseña y configuración se conservarán intactas.
+            </p>
+            <div id="upd-progress-wrap" class="upd-progress-wrap is-hidden">
+                <div class="bar-bg" style="height: 8px;"><div id="upd-bar" class="bar-fill bar-cpu"></div></div>
+                <span id="upd-status" class="upd-status">Preparando descarga...</span>
+            </div>
+            <div class="btn-row btn-row-end">
+                <button type="button" id="btn-upd-later" class="btn btn-secondary">Más tarde</button>
+                <button type="button" id="btn-upd-now" class="btn btn-primary">Actualizar ahora</button>
+            </div>
+        </div>
+    </div>
+
+    <script src="{{ url_for('static', filename='js/desktop.js') }}"></script>
+</body>
+</html>

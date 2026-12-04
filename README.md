@@ -35,7 +35,7 @@ Puedes usar **J.A.V.I.E.R.** sin necesidad de instalar Python mediante cualquier
 ## Tecnologías
 - Python 3
 - Flask / Werkzeug
-- Windows Win32 API (`ctypes` / `pywin32`) & Tkinter
+- Windows Win32 API (`ctypes` / `pywin32`) & `pywebview` (Edge WebView2)
 - PyInstaller / Inno Setup 6
 - HTML5 / CSS3
 
@@ -60,6 +60,11 @@ Puedes abrir `javier.bat` con doble clic para usar el menú interactivo o ejecut
 ```
 
 ## Changelog
+
+### v0.8.5
+- **Interfaz de Escritorio Fluida a 60 FPS (`pywebview` / Edge WebView2)**: Migración desde CustomTkinter a **Edge WebView2** nativo de Windows 11 con ventana *frameless* personalizada, esquinas redondeadas DWM y transiciones aceleradas por GPU (`cubic-bezier`).
+- **Cambio de Tema Sin Parpadeo**: Alternancia instantánea entre Modo Oscuro y Modo Claro mediante *cross-fade* CSS suave (`280ms`), eliminando por completo el cierre y reapertura de la ventana al cambiar de tema.
+- **Micro-Animaciones y UX Pulida (`templates/desktop.html`, `static/css/desktop.css`, `static/js/desktop.js`)**: Pestañas con píldora deslizante animada (`General` / `Avanzado`), barras de telemetría en vivo fluidas, interruptores suaves, notificaciones *toast* al copiar enlaces, modales de ayuda `(?)` y diálogo de actualización con desenfoque de fondo (*backdrop blur*).
 
 ### v0.8.4
 - **Rediseño Completo de la App de Escritorio (`desktop_app.py`)**: Nueva interfaz moderna construida con **CustomTkinter** (tarjetas redondeadas, interruptores `CTkSwitch`, botones con hover y diálogo de actualización renovado con barra de progreso).
