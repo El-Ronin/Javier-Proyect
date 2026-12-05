@@ -8,7 +8,15 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from plugins.ai_local import DEFAULT_LOCAL_MODEL_ID, LOCAL_MODELS, LocalLLMManager
+from plugins.ai_local import (
+    DEFAULT_LOCAL_MODEL_ID,
+    LOCAL_MODELS,
+    LocalLLMManager,
+    is_valid_custom_model_id,
+)
+from plugins.local_hardware import sanitize_local_model_config
+from runtime_paths import DEFAULT_API_PROVIDER
+from version import GITHUB_REPO_URL
 from plugins.files import DEFAULT_MAX_DOWNLOAD_MB, FileShareStore, buscar_archivos
 from plugins.media import ajustar_volumen, alternar_reproduccion, cambiar_pista
 from plugins.processes import (
@@ -381,6 +389,7 @@ def sanitizar_config_asistente(
     existing_key: str = "",
     existing_keys: dict | None = None,
     existing_models: dict | None = None,
+    existing_local_configs: dict | None = None,
 ) -> dict:
     raw = raw if isinstance(raw, dict) else {}
 
@@ -389,8 +398,15 @@ def sanitizar_config_asistente(
         modo = "local"
 
     modelo_local = str(raw.get("modelo_local", DEFAULT_LOCAL_MODEL_ID) or DEFAULT_LOCAL_MODEL_ID).strip()
-    if modelo_local not in LOCAL_MODELS:
+    if modelo_local not in LOCAL_MODELS and not is_valid_custom_model_id(modelo_local):
         modelo_local = DEFAULT_LOCAL_MODEL_ID
+
+    sanitized_local_configs: dict[str, dict] = {}
+    for source in (existing_local_configs, raw.get("local_model_configs")):
+        if isinstance(source, dict):
+            for k, v in source.items():
+                if isinstance(k, str) and (k in LOCAL_MODELS or is_valid_custom_model_id(k)) and isinstance(v, dict):
+                    sanitized_local_configs[k] = sanitize_local_model_config(v)
 
     try:
         inactividad = int(raw.get("inactividad_min", 5))
@@ -399,9 +415,9 @@ def sanitizar_config_asistente(
     if inactividad not in VALID_IDLE_MINUTES:
         inactividad = 5
 
-    proveedor = str(raw.get("proveedor_api", "gemini") or "gemini").strip().lower()
+    proveedor = str(raw.get("proveedor_api", DEFAULT_API_PROVIDER) or DEFAULT_API_PROVIDER).strip().lower()
     if proveedor not in API_PROVIDERS:
-        proveedor = "gemini"
+        proveedor = DEFAULT_API_PROVIDER
 
     sanitized_models: dict[str, str] = {}
     for source in (existing_models, raw.get("api_models")):
@@ -469,6 +485,7 @@ def sanitizar_config_asistente(
         "api_keys": sanitized_keys,
         "api_models": sanitized_models,
         "max_archivo_mb": max_archivo_mb,
+        "local_model_configs": sanitized_local_configs,
     }
 
 
@@ -981,7 +998,7 @@ def _openai_post(endpoint: str, api_key: str, body: dict, provider_id: str, time
         "Content-Type": "application/json",
     }
     if provider_id == "openrouter":
-        headers["HTTP-Referer"] = "https://github.com/El-Ronin/Javier-Proyect"
+        headers["HTTP-Referer"] = GITHUB_REPO_URL
         headers["X-Title"] = "J.A.V.I.E.R."
 
     req = urllib.request.Request(
@@ -1063,7 +1080,9 @@ class AssistantManager:
             if len(hist) > 24:
                 self._sessions[session_id] = hist[-24:]
 
-    def get_public_status(self, raw_cfg: dict | None) -> dict:
+    def get_public_status(
+        self, raw_cfg: dict | None, include_local_paths: bool = False
+    ) -> dict:
         self.file_store.prune()
         self.pending_actions.prune()
         raw_dict = raw_cfg if isinstance(raw_cfg, dict) else {}
@@ -1072,8 +1091,13 @@ class AssistantManager:
             existing_key=str(raw_dict.get("api_key", "") or ""),
             existing_keys=raw_dict.get("api_keys") if isinstance(raw_dict.get("api_keys"), dict) else None,
             existing_models=raw_dict.get("api_models") if isinstance(raw_dict.get("api_models"), dict) else None,
+            existing_local_configs=raw_dict.get("local_model_configs") if isinstance(raw_dict.get("local_model_configs"), dict) else None,
         )
-        local_state = self.local_llm.get_state(cfg["modelo_local"])
+        local_state = self.local_llm.get_state(
+            cfg["modelo_local"],
+            model_configs=cfg["local_model_configs"],
+            include_local_paths=include_local_paths,
+        )
         provider_info = API_PROVIDERS[cfg["proveedor_api"]]
         has_key = bool(cfg["api_key"])
         api_keys = cfg.get("api_keys") or {}
@@ -1083,8 +1107,12 @@ class AssistantManager:
             engine_label = "Desactivado"
             ready = False
         elif cfg["modo"] == "local":
-            model_meta = LOCAL_MODELS.get(cfg["modelo_local"], {})
-            engine_label = f"Local · {model_meta.get('id', cfg['modelo_local'])}"
+            if cfg["modelo_local"] in LOCAL_MODELS:
+                model_meta = LOCAL_MODELS[cfg["modelo_local"]]
+                engine_label = f"Local · {model_meta.get('id', cfg['modelo_local'])}"
+            else:
+                short_custom = cfg["modelo_local"].split(":", 1)[-1]
+                engine_label = f"Local · {short_custom}"
             ready = bool(local_state.get("selected_ready"))
         else:
             engine_label = f"API · {provider_info.get('short_name', provider_info['id'].capitalize())} ({cfg['modelo_api']})"
@@ -1123,6 +1151,9 @@ class AssistantManager:
             "api_key_masked": mask_api_key(cfg["api_key"]),
             "saved_providers": [p["id"] for p in providers_public if p["has_key"]],
             "max_archivo_mb": cfg["max_archivo_mb"],
+            "local_model_configs": cfg["local_model_configs"],
+            "default_local_model": DEFAULT_LOCAL_MODEL_ID,
+            "default_api_provider": DEFAULT_API_PROVIDER,
             "ready": ready,
             "engine_label": engine_label,
             "local": local_state,
@@ -1131,7 +1162,7 @@ class AssistantManager:
         }
 
     def fetch_provider_models(self, provider: str, api_key: str) -> dict:
-        prov = (provider or "gemini").strip().lower()
+        prov = (provider or DEFAULT_API_PROVIDER).strip().lower()
         if prov not in API_PROVIDERS:
             return {"ok": False, "live": False, "models": [], "message": "Proveedor de API no válido."}
         prov_info = API_PROVIDERS[prov]
@@ -1162,7 +1193,7 @@ class AssistantManager:
         else:
             headers["Authorization"] = f"Bearer {key}"
             if prov == "openrouter":
-                headers["HTTP-Referer"] = "https://github.com/El-Ronin/Javier-Proyect"
+                headers["HTTP-Referer"] = GITHUB_REPO_URL
                 headers["X-Title"] = "J.A.V.I.E.R."
 
         try:
@@ -1237,7 +1268,7 @@ class AssistantManager:
         }
 
     def test_api_connection(self, provider: str, api_key: str, model: str) -> dict:
-        prov = (provider or "gemini").strip().lower()
+        prov = (provider or DEFAULT_API_PROVIDER).strip().lower()
         if prov not in API_PROVIDERS:
             return {"ok": False, "message": "Proveedor de API no válido."}
         key = (api_key or "").strip()
@@ -1624,6 +1655,7 @@ class AssistantManager:
             existing_key=str(raw_dict.get("api_key", "") or ""),
             existing_keys=raw_dict.get("api_keys") if isinstance(raw_dict.get("api_keys"), dict) else None,
             existing_models=raw_dict.get("api_models") if isinstance(raw_dict.get("api_models"), dict) else None,
+            existing_local_configs=raw_dict.get("local_model_configs") if isinstance(raw_dict.get("local_model_configs"), dict) else None,
         )
         if not cfg["activo"]:
             return {
@@ -1658,12 +1690,14 @@ class AssistantManager:
                 }
 
             try:
+                model_cfg = cfg["local_model_configs"].get(model_id)
                 reply, attachments, actions, tools_used = self._run_openai_style(
                     lambda msgs, tls: self.local_llm.chat_completion(
                         model_id,
                         msgs,
                         tools=tls,
                         idle_timeout_min=cfg["inactividad_min"],
+                        model_config=model_cfg,
                     ),
                     history,
                     user_message,

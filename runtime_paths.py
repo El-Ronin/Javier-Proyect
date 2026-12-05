@@ -8,6 +8,13 @@ import threading
 _REPO_ROOT = os.path.dirname(os.path.abspath(__file__))
 VALID_EDITION_VARIANTS = ("standard", "ai")
 
+DEFAULT_SERVER_HOST = "0.0.0.0"
+DEFAULT_SERVER_PORT = 5001
+DEFAULT_LOCAL_MODEL_ID = "qwen2.5-3b"
+DEFAULT_API_PROVIDER = "gemini"
+DEFAULT_API_MODEL = "gemini-3.8-flash"
+DEFAULT_MAX_FILE_MB = 100
+
 
 def is_frozen() -> bool:
     return bool(getattr(sys, "frozen", False))
@@ -83,6 +90,14 @@ def get_ai_models_dir() -> str:
     return os.path.join(get_ai_dir(), "models")
 
 
+def get_ai_bundles_dir() -> str:
+    return os.path.join(get_ai_dir(), "bundles")
+
+
+def get_bundled_ai_assets_dir() -> str:
+    return os.path.join(get_bundle_dir(), "ai_bundles")
+
+
 def get_llama_server_path() -> str:
     return os.path.join(get_ai_bin_dir(), "llama-server.exe")
 
@@ -132,8 +147,8 @@ def has_ai_assistant() -> bool:
 DEFAULT_SETTINGS_TEMPLATE: dict = {
     "seguridad": {},
     "servidor": {
-        "host": "0.0.0.0",
-        "puerto": 5001,
+        "host": DEFAULT_SERVER_HOST,
+        "puerto": DEFAULT_SERVER_PORT,
     },
     "tunel": {
         "activo": True,
@@ -147,12 +162,13 @@ DEFAULT_SETTINGS_TEMPLATE: dict = {
     "asistente": {
         "activo": True,
         "modo": "local",
-        "modelo_local": "qwen2.5-3b",
+        "modelo_local": DEFAULT_LOCAL_MODEL_ID,
         "inactividad_min": 5,
-        "proveedor_api": "gemini",
-        "modelo_api": "gemini-3.8-flash",
+        "proveedor_api": DEFAULT_API_PROVIDER,
+        "modelo_api": DEFAULT_API_MODEL,
         "api_key": "",
-        "max_archivo_mb": 100,
+        "max_archivo_mb": DEFAULT_MAX_FILE_MB,
+        "local_model_configs": {},
     },
     "ui": {
         "theme": "dark",

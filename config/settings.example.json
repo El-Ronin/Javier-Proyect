@@ -21,7 +21,8 @@
         "proveedor_api": "gemini",
         "modelo_api": "gemini-3.8-flash",
         "api_key": "",
-        "max_archivo_mb": 100
+        "max_archivo_mb": 100,
+        "local_model_configs": {}
     },
     "ui": {
         "theme": "dark",

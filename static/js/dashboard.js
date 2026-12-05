@@ -1848,9 +1848,9 @@ function collectWebAssistantConfig(extra = {}) {
     return {
         activo: Boolean(document.getElementById("web-sw-assistant-active")?.checked),
         modo: webCurrentMode,
-        modelo_local: latestAssistantState?.modelo_local || "qwen2.5-3b",
+        modelo_local: latestAssistantState?.modelo_local || latestAssistantState?.default_local_model || "",
         inactividad_min: Number(document.getElementById("web-asst-idle-min")?.value ?? 5),
-        proveedor_api: document.getElementById("web-asst-api-provider")?.value || "gemini",
+        proveedor_api: document.getElementById("web-asst-api-provider")?.value || latestAssistantState?.default_api_provider || "",
         modelo_api: document.getElementById("web-asst-api-model")?.value || "",
         ...extra,
     };
@@ -1950,7 +1950,7 @@ function renderLocalModelCardsWeb(asst) {
     if (!listEl) return;
     const loc = asst.local || {};
     const catalog = Array.isArray(loc.catalog) ? loc.catalog : [];
-    const selectedId = asst.modelo_local || "qwen2.5-3b";
+    const selectedId = asst.modelo_local || asst.default_local_model || loc.default_model || "";
     const downloading = Boolean(loc.downloading);
     const runtimeReady = Boolean(loc.runtime_ready);
 
@@ -1983,6 +1983,13 @@ function renderLocalModelCardsWeb(asst) {
         const sizeSpan = document.createElement("span");
         sizeSpan.textContent = item.size_label || "";
         meta.appendChild(sizeSpan);
+
+        if (item.is_custom) {
+            const bCustom = document.createElement("span");
+            bCustom.className = "local-model-badge";
+            bCustom.textContent = "Personalizado";
+            meta.appendChild(bCustom);
+        }
 
         if (isReady) {
             const b = document.createElement("span");
@@ -2230,7 +2237,7 @@ function renderWebAssistantSettings(asst) {
                 opt.textContent = p.name;
                 provSel.appendChild(opt);
             });
-            provSel.value = asst.proveedor_api || "gemini";
+            provSel.value = asst.proveedor_api || asst.default_api_provider || webCurrentProviders[0]?.id || "";
             populateWebApiModels(provSel.value, asst.modelo_api);
         }
         webSettingsInitialized = true;
@@ -2507,7 +2514,7 @@ function inicializarAjustesWeb() {
     const refreshBtn = document.getElementById("btn-web-asst-refresh-models");
     if (refreshBtn) {
         refreshBtn.addEventListener("click", async () => {
-            const prov = document.getElementById("web-asst-api-provider")?.value || "gemini";
+            const prov = document.getElementById("web-asst-api-provider")?.value || latestAssistantState?.default_api_provider || "";
             const currentModel = document.getElementById("web-asst-api-model")?.value || "";
             const typedKey = (document.getElementById("web-asst-api-key")?.value || "").trim();
             const statusEl = document.getElementById("web-asst-api-status");
@@ -2547,7 +2554,7 @@ function inicializarAjustesWeb() {
     const testBtn = document.getElementById("btn-web-asst-test");
     if (testBtn) {
         testBtn.addEventListener("click", async () => {
-            const prov = document.getElementById("web-asst-api-provider")?.value || "gemini";
+            const prov = document.getElementById("web-asst-api-provider")?.value || latestAssistantState?.default_api_provider || "";
             const model = document.getElementById("web-asst-api-model")?.value || "";
             const keyInput = document.getElementById("web-asst-api-key");
             const typedKey = (keyInput?.value || "").trim();

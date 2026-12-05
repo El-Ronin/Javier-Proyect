@@ -803,5 +803,67 @@ class GitAndWorkflowSecurityTests(unittest.TestCase):
         self.assertIn("uninsneveruninstall", iss_text)
 
 
+class SecretStoreTests(unittest.TestCase):
+    def test_dpapi_roundtrip_idempotence_and_main_config_migration(self):
+        from plugins import secret_store
+
+        if not secret_store.disponible():
+            self.skipTest("DPAPI solo aplica en Windows")
+
+        plain = "AIzaSySuperSecretKey_12345"
+        enc = secret_store.cifrar(plain)
+        self.assertTrue(enc.startswith(secret_store.PREFIX))
+        self.assertNotIn(plain, enc)
+        self.assertEqual(secret_store.cifrar(enc), enc)
+        self.assertEqual(secret_store.descifrar(enc), plain)
+        self.assertEqual(secret_store.descifrar("texto-plano"), "texto-plano")
+
+        tmp_dir = tempfile.mkdtemp(prefix="javier_dpapi_test_")
+        self.addCleanup(lambda: shutil.rmtree(tmp_dir, ignore_errors=True))
+        cfg_path = os.path.join(tmp_dir, "settings.json")
+
+        legacy_cfg = {
+            "seguridad": {"secret_key": "test-secret"},
+            "tunel": {"activo": True, "token": "cf-tunnel-secret-999"},
+            "asistente": {
+                "api_key": "AIzaLegacyKey_1",
+                "api_keys": {"gemini": "AIzaLegacyKey_1", "groq": "gsk_LegacyGroq_2"},
+            },
+        }
+        with open(cfg_path, "w", encoding="utf-8") as f:
+            json.dump(legacy_cfg, f)
+
+        orig = (main.RUTA_CONFIG, main.RUTA_EJEMPLO, main.config, main._config_mtime)
+        try:
+            main.RUTA_CONFIG = cfg_path
+            main.RUTA_EJEMPLO = cfg_path
+            loaded = main.cargar_configuracion()
+
+            # En memoria se devuelven descifrados
+            self.assertEqual(loaded["tunel"]["token"], "cf-tunnel-secret-999")
+            self.assertEqual(loaded["asistente"]["api_key"], "AIzaLegacyKey_1")
+            self.assertEqual(loaded["asistente"]["api_keys"]["groq"], "gsk_LegacyGroq_2")
+
+            # En disco quedó migrado automáticamente a DPAPI sin texto plano
+            with open(cfg_path, "r", encoding="utf-8") as f:
+                raw_disk = f.read()
+            self.assertNotIn("cf-tunnel-secret-999", raw_disk)
+            self.assertNotIn("AIzaLegacyKey_1", raw_disk)
+            self.assertNotIn("gsk_LegacyGroq_2", raw_disk)
+            disk_json = json.loads(raw_disk)
+            self.assertTrue(disk_json["tunel"]["token"].startswith(secret_store.PREFIX))
+            self.assertTrue(disk_json["asistente"]["api_key"].startswith(secret_store.PREFIX))
+            self.assertTrue(disk_json["asistente"]["api_keys"]["groq"].startswith(secret_store.PREFIX))
+
+            # Guardar de nuevo no muta el diccionario en memoria ni deja texto plano en disco
+            main.guardar_configuracion(loaded)
+            self.assertEqual(loaded["tunel"]["token"], "cf-tunnel-secret-999")
+            with open(cfg_path, "r", encoding="utf-8") as f:
+                raw_disk2 = f.read()
+            self.assertNotIn("cf-tunnel-secret-999", raw_disk2)
+        finally:
+            main.RUTA_CONFIG, main.RUTA_EJEMPLO, main.config, main._config_mtime = orig
+
+
 if __name__ == "__main__":
     unittest.main()

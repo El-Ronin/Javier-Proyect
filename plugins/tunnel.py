@@ -13,7 +13,7 @@ import urllib.request
 
 import psutil
 
-from runtime_paths import get_bin_dir, get_cloudflared_path
+from runtime_paths import DEFAULT_SERVER_PORT, get_bin_dir, get_cloudflared_path
 from version import APP_VERSION
 
 CLOUDFLARED_API_LATEST = (
@@ -137,7 +137,7 @@ class CloudflareTunnelManager:
         self._download_pct = 0
         self._proc: subprocess.Popen | None = None
         self._thread: threading.Thread | None = None
-        self._local_port = 5001
+        self._local_port = DEFAULT_SERVER_PORT
         self._token: str | None = None
         self._custom_hostname: str | None = None
         # Callback opcional: se invoca con la URL pública nueva (o None al apagar el túnel).

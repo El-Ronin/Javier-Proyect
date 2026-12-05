@@ -53,7 +53,7 @@ if "%OPCION%"=="4" (
     goto MENU
 )
 if "%OPCION%"=="5" (
-    start "" "http://127.0.0.1:5001"
+    "%PYTHON_EXE%" "%BASE_DIR%service.py" open
     goto MENU
 )
 if "%OPCION%"=="6" (

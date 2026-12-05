@@ -24,6 +24,8 @@ from plugins.portal import PortalPublisher, build_portal_link, make_qr_data_uri
 from plugins.telemetry import obtener_estado_sistema
 from plugins.tunnel import CloudflareTunnelManager
 from runtime_paths import (
+    get_ai_bin_dir,
+    get_ai_models_dir,
     get_config_file,
     get_data_dir,
     get_edition_variant,
@@ -642,6 +644,108 @@ class DesktopJSAPI:
         ok, msg = javier_server.assistant_manager.local_llm.delete_model(target)
         return {"ok": ok, "message": msg}
 
+    def open_models_dir(self) -> dict:
+        if not javier_server.asistente_disponible():
+            return {"ok": False, "message": "Asistente IA no incluido en esta edición."}
+        models_dir = os.path.abspath(get_ai_models_dir())
+        os.makedirs(models_dir, exist_ok=True)
+        os.startfile(models_dir)
+        return {"ok": True, "path": models_dir}
+
+    def open_runtime_dir(self) -> dict:
+        if not javier_server.asistente_disponible():
+            return {"ok": False, "message": "Asistente IA no incluido en esta edición."}
+        bin_dir = os.path.abspath(get_ai_bin_dir())
+        os.makedirs(bin_dir, exist_ok=True)
+        os.startfile(bin_dir)
+        return {"ok": True, "path": bin_dir}
+
+    def rescan_local_models(self) -> dict:
+        if not javier_server.asistente_disponible():
+            return {"ok": False, "message": "Asistente IA no incluido en esta edición."}
+        cfg = javier_server.obtener_config_asistente()
+        return {
+            "ok": True,
+            "assistant": javier_server.assistant_manager.get_public_status(
+                cfg, include_local_paths=True
+            ),
+        }
+
+    def import_local_model_dialog(self) -> dict:
+        if not javier_server.asistente_disponible():
+            return {"ok": False, "message": "Asistente IA no incluido en esta edición."}
+        win = self._app._window
+        if not win:
+            return {"ok": False, "message": "Ventana de escritorio no disponible."}
+        dialog_type = getattr(getattr(webview, "FileDialog", None), "OPEN", None) or getattr(
+            webview, "OPEN_DIALOG", 10
+        )
+        selection = win.create_file_dialog(
+            dialog_type,
+            allow_multiple=False,
+            file_types=("Modelos GGUF o ZIP (*.gguf;*.zip;*.gz)", "Todos los archivos (*.*)"),
+        )
+        if not selection:
+            return {"ok": False, "cancelled": True, "message": "Selección cancelada."}
+        src_path = selection[0] if isinstance(selection, (list, tuple)) else str(selection)
+        return javier_server.assistant_manager.local_llm.import_local_file_async(src_path)
+
+    def download_custom_model_url(self, url: str, custom_name: str = "") -> dict:
+        if not javier_server.asistente_disponible():
+            return {"ok": False, "message": "Asistente IA no incluido en esta edición."}
+        return javier_server.assistant_manager.local_llm.start_custom_url_download_async(
+            url, custom_name=custom_name
+        )
+
+    def install_local_runtime(self, prefer_gpu: bool = False) -> dict:
+        if not javier_server.asistente_disponible():
+            return {"ok": False, "message": "Asistente IA no incluido en esta edición."}
+        return javier_server.assistant_manager.local_llm.start_install_runtime_async(
+            prefer_gpu=bool(prefer_gpu)
+        )
+
+    def get_hardware_profile(self) -> dict:
+        if not javier_server.asistente_disponible():
+            return {"ok": False, "message": "Asistente IA no incluido en esta edición."}
+        from plugins.local_hardware import get_pc_hardware_profile
+
+        return {"ok": True, "hardware": get_pc_hardware_profile(force_refresh=True)}
+
+    def evaluate_model_fit(self, model_id: str, cfg: dict | None = None) -> dict:
+        if not javier_server.asistente_disponible():
+            return {"ok": False, "message": "Asistente IA no incluido en esta edición."}
+        from plugins.local_hardware import (
+            evaluate_model_compatibility,
+            get_pc_hardware_profile,
+        )
+
+        hw = get_pc_hardware_profile()
+        meta = javier_server.assistant_manager.local_llm.get_model_metadata(model_id)
+        if cfg is None:
+            saved_cfgs = javier_server.obtener_config_asistente().get("local_model_configs") or {}
+            cfg = saved_cfgs.get(model_id)
+        evaluation = evaluate_model_compatibility(hw, meta, cfg)
+        return {"ok": True, "hardware": hw, "model": meta, "evaluation": evaluation}
+
+    def save_local_model_config(self, model_id: str, cfg: dict) -> dict:
+        if not javier_server.asistente_disponible():
+            return {"ok": False, "message": "Asistente IA no incluido en esta edición."}
+        from plugins.local_hardware import sanitize_local_model_config
+
+        llm = javier_server.assistant_manager.local_llm
+        if not llm.is_valid_model_id(model_id):
+            return {"ok": False, "message": "Modelo local no válido."}
+        current = javier_server.obtener_config_asistente()
+        all_cfgs = dict(current.get("local_model_configs") or {})
+        all_cfgs[model_id] = sanitize_local_model_config(cfg if isinstance(cfg, dict) else {})
+        saved = javier_server._aplicar_cambio_config_asistente({"local_model_configs": all_cfgs})
+        return {
+            "ok": True,
+            "assistant": javier_server.assistant_manager.get_public_status(
+                saved, include_local_paths=True
+            ),
+        }
+
     def test_assistant_api(self, provider: str, api_key: str, model: str) -> dict:
         if not javier_server.asistente_disponible():
             return {"ok": False, "message": "Asistente IA no incluido en esta edición."}
@@ -885,6 +989,16 @@ class JavierDesktopApp:
             "state": self.portal.get_state(),
         }
 
+        has_asst = javier_server.asistente_disponible()
+        hw_profile = None
+        if has_asst:
+            try:
+                from plugins.local_hardware import get_pc_hardware_profile
+
+                hw_profile = get_pc_hardware_profile()
+            except Exception:
+                hw_profile = None
+
         return {
             "version": APP_VERSION,
             "edition": self._edition_label(),
@@ -905,12 +1019,14 @@ class JavierDesktopApp:
             "telemetry": telemetry,
             "update": upd,
             "variant": get_edition_variant(),
-            "has_assistant": javier_server.asistente_disponible(),
+            "has_assistant": has_asst,
+            "hardware": hw_profile,
             "assistant": (
                 javier_server.assistant_manager.get_public_status(
-                    javier_server.obtener_config_asistente()
+                    javier_server.obtener_config_asistente(),
+                    include_local_paths=True,
                 )
-                if javier_server.asistente_disponible()
+                if has_asst
                 else None
             ),
         }
@@ -1175,9 +1291,10 @@ class JavierDesktopApp:
             title=self._window_title,
             url=desktop_url,
             js_api=self.js_api,
-            width=500,
-            height=630,
-            resizable=False,
+            width=540,
+            height=680,
+            min_size=(480, 580),
+            resizable=True,
             frameless=True,
             easy_drag=False,
             hidden=start_hidden,

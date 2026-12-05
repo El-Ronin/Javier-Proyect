@@ -31,7 +31,7 @@ Puedes usar **J.A.V.I.E.R.** sin necesidad de instalar Python mediante cualquier
 
 ## Características
 - **Asistente J.A.V.I.E.R. en el panel web:** Burbuja flotante de chat en el panel remoto para pedir y descargar archivos personales de tu PC (ej. *"envíame el documento del escritorio"*), cerrar aplicaciones por nombre, consultar el estado del hardware, liberar la memoria RAM del modelo manualmente y programar o cancelar apagados/reinicios.
-- **IA híbrida configurable visualmente (Local bajo demanda o API externa):** En *Avanzado → Asistente J.A.V.I.E.R.* de la app de escritorio puedes elegir entre un modelo local **1B–3B** (`Qwen 2.5 3B` / `1.5B` o `Llama 3.2 1B` vía `llama.cpp`, 0 MB de RAM en reposo y descarga automática por inactividad) o API externa (**Google Gemini**, **Groq**, **OpenRouter**, **Cerebras**, **Mistral AI**, **GitHub Models**, **OpenAI** o **DeepSeek**).
+- **IA híbrida configurable visualmente (Local bajo demanda o API externa):** En la pestaña dedicada *Modelos IA* y en *Avanzado → Asistente J.A.V.I.E.R.* de la app de escritorio puedes descargar modelos **1B–3B** (`Qwen 2.5 3B` / `1.5B` o `Llama 3.2 1B`), incorporar modelos propios `.gguf` (archivo, URL o paquete offline en `ai_bundles/`), ajustar ventana de contexto y modo CPU/GPU con diagnóstico de hardware, o usar API externa (**Google Gemini**, **Groq**, **OpenRouter**, **Cerebras**, **Mistral AI**, **GitHub Models**, **OpenAI** o **DeepSeek**).
 - Ejecución desacoplada de comandos, protocolos y herramientas de sistema sin dependencias de rutas fijas.
 - Módulo multimedia nativo para control de volumen y reproducción mediante llamadas directas a la API de Windows.
 - Gestión de energía y seguridad del SO (apagar, reiniciar, suspender, bloqueo de sesión).
@@ -71,6 +71,16 @@ Puedes abrir `javier.bat` con doble clic para usar el menú interactivo o ejecut
 ```
 
 ## Changelog
+
+### v1.0.3
+- **Descarga resiliente y paquetes locales offline (`plugins/ai_local.py`, `ai_bundles/`, `scripts/build_packages.py`)**: Respaldo web sin API de GitHub (`releases/latest` + `expanded_assets`) para evitar límites de tasa al obtener `llama.cpp`, descargas reanudables HTTP `Range` (`206 Partial Content`) con espejos de respaldo en Hugging Face, soporte automático para paquetes comprimidos offline en `ai_bundles/` / `ai/bundles/`, y diagnóstico legible desde `llama-server.log`.
+- **Pestaña dedicada *Modelos IA* y modelos propios `.gguf` (`templates/desktop.html`, `static/css/desktop.css`, `static/js/desktop.js`, `desktop_app.py`, `static/js/dashboard.js`)**: Nueva vista dedicada con recursos del equipo en vivo, ubicación exacta de `ai/models` con botones de acceso rápido, origen de descarga de cada modelo y flujo completo para importar archivos `.gguf`/`.zip`, descargar desde URLs confiables o detectar modelos añadidos manualmente.
+- **Inspector GGUF y ventana de configuración con comparativa de hardware (`plugins/local_hardware.py`, `plugins/assistant.py`, `main.py`)**: Lectura directa de metadatos binarios GGUF, perfilador de CPU/RAM/GPU/VRAM en Windows y modal interactivo para configurar ventana de contexto en tokens, modo Solo CPU / GPU Dedicada, límite de VRAM e hilos, con clasificación de viabilidad en 4 niveles (*Óptimo · Sobrado*, *Suficiente · Justo*, *Limitado · Con problemas* y *Deficiente · Riesgo por no cumplir el mínimo*).
+- **Centralización de constantes y eliminación de hardcodes (`version.py`, `runtime_paths.py`, `service.py`, `javier.bat`, `plugins/`, `templates/`, `static/js/`)**: Unificación de puertos, modelos y proveedores por defecto, URLs del proyecto y rutas del sistema en fuentes únicas de verdad.
+- **Cifrado de secretos en reposo con Windows DPAPI (`plugins/secret_store.py`, `main.py`, `scripts/build_packages.py`)**: Protección transparente en `settings.json` para API keys (`asistente.api_key`, `asistente.api_keys`) y token de Cloudflare Tunnel (`tunel.token`), con migración automática de configuraciones previas en texto plano.
+
+### v1.0.2
+- **Ajustes remotos y memoria persistente de APIs (`main.py`, `templates/index.html`, `static/js/dashboard.js`, `plugins/assistant.py`)**: Modal de ajustes remotos en el panel web con gestión de modelos locales, memoria independiente de claves y modelos por proveedor API, cambio rápido de motor desde el chat y compatibilidad ampliada con `llama.cpp` y Gemini.
 
 ### v1.0.1
 - **Asistente flotante con lista de capacidades y liberación manual de RAM (`templates/index.html`, `static/css/styles.css`, `static/js/dashboard.js`)**: El asistente IA ahora vive como una burbuja flotante profesional en la esquina inferior derecha del panel web con saludo claro de capacidades, controles manuales para descargar el modelo local de la memoria RAM tanto en el chat como en la barra superior, y banner de apagado programado siempre visible.

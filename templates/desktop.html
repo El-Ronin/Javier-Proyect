@@ -46,9 +46,12 @@
 
         <!-- Selector de pestañas con píldora deslizante -->
         <nav class="tabs-wrap">
-            <div class="tabs-track" role="tablist">
+            <div class="tabs-track{% if has_assistant %} has-3-tabs{% endif %}" role="tablist">
                 <div id="tab-slider" class="tab-slider"></div>
                 <button type="button" class="tab-btn is-active" data-tab="general" role="tab" aria-selected="true">General</button>
+                {% if has_assistant %}
+                <button type="button" class="tab-btn" data-tab="models" role="tab" aria-selected="false">Modelos IA</button>
+                {% endif %}
                 <button type="button" class="tab-btn" data-tab="advanced" role="tab" aria-selected="false">Avanzado</button>
             </div>
         </nav>
@@ -60,7 +63,7 @@
                 <!-- 1. Estado y Telemetría en Vivo -->
                 <div class="card">
                     <div class="card-head">
-                        <span id="server-status" class="status-online">● ONLINE • Puerto 5001</span>
+                        <span id="server-status" class="status-online">● ONLINE • Puerto {{ default_port }}</span>
                     </div>
 
                     <div class="metrics-grid">
@@ -151,6 +154,115 @@
                 </div>
             </section>
 
+            {% if has_assistant %}
+            <!-- ==================== PESTAÑA MODELOS IA ==================== -->
+            <section id="panel-models" class="tab-panel">
+                <!-- 1. Recursos del Equipo y Motor Local -->
+                <div class="card">
+                    <div class="card-head">
+                        <span class="section-label">RECURSOS DEL EQUIPO Y MOTOR</span>
+                        <button type="button" class="help-dot" data-help="models_hw" title="Ayuda sobre compatibilidad de hardware">?</button>
+                    </div>
+                    <div class="hw-grid">
+                        <div class="hw-tile">
+                            <span class="hw-k">Procesador</span>
+                            <span id="hw-cpu-val" class="hw-v">Detectando...</span>
+                        </div>
+                        <div class="hw-tile">
+                            <span class="hw-k">Memoria RAM libre</span>
+                            <span id="hw-ram-val" class="hw-v">-- GB</span>
+                        </div>
+                        <div class="hw-tile">
+                            <span class="hw-k">Aceleración GPU</span>
+                            <span id="hw-gpu-val" class="hw-v">Detectando...</span>
+                        </div>
+                        <div class="hw-tile">
+                            <span class="hw-k">Motor llama.cpp</span>
+                            <span id="hw-runtime-val" class="hw-v">Comprobando...</span>
+                        </div>
+                    </div>
+                    <div class="btn-row" style="margin-top: 10px;">
+                        <button type="button" id="btn-runtime-install" class="btn btn-secondary btn-xs">Instalar motor</button>
+                        <button type="button" id="btn-runtime-open-dir" class="btn btn-secondary btn-xs">Carpeta del motor</button>
+                        <button type="button" id="btn-runtime-source" class="asst-link-btn" style="margin-left: auto;">GitHub · ggml-org/llama.cpp ↗</button>
+                    </div>
+                </div>
+
+                <!-- 2. Almacenamiento Local y Fuentes -->
+                <div class="card">
+                    <div class="card-head">
+                        <span class="section-label">UBICACIÓN Y FUENTES DE DESCARGA</span>
+                        <span class="asst-status-badge">GGUF Local</span>
+                    </div>
+                    <p class="card-desc" style="margin-bottom: 7px;">
+                        Todos los modelos descargados o añadidos manualmente se almacenan en esta carpeta local. Los modelos oficiales se obtienen desde <strong>Hugging Face</strong> y el motor de inferencia desde <strong>GitHub Releases</strong>, con soporte para paquetes comprimidos offline en <code>ai/bundles</code>.
+                    </p>
+                    <input id="models-dir-path" class="cfg-path-field" type="text" readonly value="" placeholder="Cargando ruta...">
+                    <div class="btn-row" style="margin-top: 8px;">
+                        <button type="button" id="btn-models-open-dir" class="btn btn-primary btn-xs">Abrir carpeta</button>
+                        <button type="button" id="btn-models-copy-dir" class="btn btn-secondary btn-xs">Copiar ruta</button>
+                        <button type="button" id="btn-models-rescan" class="btn btn-secondary btn-xs">Actualizar lista</button>
+                    </div>
+                </div>
+
+                <!-- 3. Biblioteca de Modelos Locales -->
+                <div class="card">
+                    <div class="card-head">
+                        <span class="section-label">BIBLIOTECA DE MODELOS LOCALES</span>
+                        <span id="models-count-pill" class="asst-status-badge">0 instalados</span>
+                    </div>
+                    <div id="models-dl-global" class="asst-dl-wrap is-hidden" style="margin-bottom: 10px;">
+                        <div class="bar-bg" style="height: 7px;"><div id="models-dl-bar" class="bar-fill bar-cpu"></div></div>
+                        <div class="asst-dl-foot">
+                            <span id="models-dl-text" class="asst-dl-text">Preparando...</span>
+                            <button type="button" id="btn-models-cancel-dl" class="btn btn-secondary btn-xs">Cancelar</button>
+                        </div>
+                    </div>
+                    <div id="models-library-list" class="models-library-list">
+                        <p class="cfg-hint">Cargando catálogo y modelos locales...</p>
+                    </div>
+                </div>
+
+                <!-- 4. Incorporar Modelo Propio -->
+                <div class="card">
+                    <div class="card-head">
+                        <span class="section-label">INCORPORAR MODELO PROPIO</span>
+                        <button type="button" class="help-dot" data-help="models_custom" title="Ayuda sobre modelos personalizados">?</button>
+                    </div>
+                    <div class="asst-mode-pills" style="margin-top: 2px;" role="group" aria-label="Método para añadir modelo">
+                        <div id="custom-add-slider" class="asst-mode-slider"></div>
+                        <button type="button" class="asst-mode-pill custom-add-pill is-active" data-add-mode="import">Importar archivo</button>
+                        <button type="button" class="asst-mode-pill custom-add-pill" data-add-mode="url">Descargar por URL</button>
+                    </div>
+
+                    <div id="custom-import-panel" class="asst-subpanel">
+                        <p class="card-desc" style="margin-bottom: 2px;">
+                            Selecciona un archivo <code>.gguf</code> o paquete <code>.zip</code> de tu equipo para copiarlo o descomprimirlo automáticamente en la carpeta de modelos, o bien cópialo manualmente y pulsa <strong>Actualizar lista</strong>.
+                        </p>
+                        <div class="btn-row">
+                            <button type="button" id="btn-import-model-file" class="btn btn-primary">Seleccionar archivo GGUF o ZIP</button>
+                            <button type="button" id="btn-browse-hf" class="btn btn-secondary">Explorar Hugging Face ↗</button>
+                        </div>
+                    </div>
+
+                    <div id="custom-url-panel" class="asst-subpanel is-hidden">
+                        <div class="asst-field-group">
+                            <label class="asst-label" for="custom-model-url">Enlace directo al archivo GGUF</label>
+                            <input type="url" id="custom-model-url" class="asst-input" placeholder="https://huggingface.co/.../resolve/main/modelo.gguf" autocomplete="off">
+                            <span class="cfg-hint">Fuentes verificadas: Hugging Face y GitHub Releases.</span>
+                        </div>
+                        <div class="asst-field-group">
+                            <label class="asst-label" for="custom-model-name">Nombre identificador opcional</label>
+                            <input type="text" id="custom-model-name" class="asst-input" placeholder="ej. mistral-7b-q4.gguf" autocomplete="off">
+                        </div>
+                        <div class="btn-row">
+                            <button type="button" id="btn-download-custom-url" class="btn btn-primary btn-full">Descargar e incorporar modelo</button>
+                        </div>
+                    </div>
+                </div>
+            </section>
+            {% endif %}
+
             <!-- ==================== PESTAÑA AVANZADO ==================== -->
             <section id="panel-advanced" class="tab-panel">
                 {% if has_assistant %}
@@ -185,9 +297,9 @@
                         <div class="asst-field-group">
                             <label class="asst-label" for="asst-local-model">Modelo integrado 1B–3B</label>
                             <select id="asst-local-model" class="asst-select">
-                                <option value="qwen2.5-3b">Qwen 2.5 3B · Recomendado (~1.9 GB)</option>
-                                <option value="qwen2.5-1.5b">Qwen 2.5 1.5B · Ligero (~1.1 GB)</option>
-                                <option value="llama-3.2-1b">Llama 3.2 1B · Rápido (~0.8 GB)</option>
+                                {% for m in local_models %}
+                                <option value="{{ m.id }}">{{ m.name }}</option>
+                                {% endfor %}
                             </select>
                         </div>
 
@@ -214,6 +326,10 @@
                             <button type="button" id="btn-asst-unload" class="btn btn-secondary" disabled>Dormir ahora</button>
                             <button type="button" id="btn-asst-delete" class="btn btn-danger" disabled>Eliminar</button>
                         </div>
+                        <div class="btn-row">
+                            <button type="button" id="btn-asst-cfg-selected" class="btn btn-secondary btn-xs">Configurar modelo</button>
+                            <button type="button" id="btn-asst-open-models-tab" class="btn btn-secondary btn-xs">Abrir gestor de modelos</button>
+                        </div>
                     </div>
 
                     <!-- Configuración Modo API Externa -->
@@ -226,14 +342,9 @@
                         <div class="asst-field-group">
                             <label class="asst-label" for="asst-api-provider">Proveedor de API</label>
                             <select id="asst-api-provider" class="asst-select">
-                                <option value="gemini">Google Gemini</option>
-                                <option value="groq">Groq</option>
-                                <option value="openrouter">OpenRouter</option>
-                                <option value="cerebras">Cerebras</option>
-                                <option value="mistral">Mistral AI</option>
-                                <option value="github">GitHub Models</option>
-                                <option value="openai">OpenAI</option>
-                                <option value="deepseek">DeepSeek API</option>
+                                {% for p in api_providers %}
+                                <option value="{{ p.id }}">{{ p.name }}</option>
+                                {% endfor %}
                             </select>
                         </div>
 
@@ -289,11 +400,11 @@
                     <div class="kv-list">
                         <div class="kv-row">
                             <span class="kv-key">Acceso en esta PC</span>
-                            <span id="adv-local-url" class="kv-val">http://127.0.0.1:5001</span>
+                            <span id="adv-local-url" class="kv-val">http://127.0.0.1:{{ default_port }}</span>
                         </div>
                         <div class="kv-row">
                             <span class="kv-key">Acceso red Wi-Fi</span>
-                            <span id="adv-lan-url" class="kv-val">http://192.168.x.x:5001</span>
+                            <span id="adv-lan-url" class="kv-val">http://192.168.x.x:{{ default_port }}</span>
                         </div>
                         <div class="kv-row">
                             <span class="kv-key">Estado del puerto</span>
@@ -367,7 +478,7 @@
             </div>
             <input id="qr-modal-url" class="url-field" type="text" readonly>
             <p class="modal-body" style="margin-bottom: 12px;">
-                Escanea este código con tu celular y guarda en favoritos el link del portal (<code>el-ronin.github.io/...</code>), no la dirección temporal <code>.trycloudflare.com</code> tras redirigir.
+                Escanea este código con tu celular y guarda en favoritos el link del portal (<code>{{ portal_display_url }}/...</code>), no la dirección temporal <code>.trycloudflare.com</code> tras redirigir.
             </p>
             <div class="btn-row btn-row-end">
                 <button type="button" id="btn-qr-copy" class="btn btn-primary">Copiar Link Permanente</button>
@@ -398,7 +509,7 @@
                         </div>
                         <div class="asst-field-group">
                             <label class="asst-label" for="cfg-port">Puerto local</label>
-                            <input type="number" id="cfg-port" class="asst-input" min="1024" max="65535" value="5001">
+                            <input type="number" id="cfg-port" class="asst-input" min="1024" max="65535" value="{{ default_port }}">
                         </div>
                     </div>
                     <p class="cfg-hint">Cambiar red o puerto aplica la próxima vez que reinicies J.A.V.I.E.R.</p>
@@ -454,7 +565,7 @@
 
                 <div class="cfg-section">
                     <span class="cfg-section-title">ARCHIVO DE CONFIGURACIÓN</span>
-                    <input id="cfg-settings-path" class="cfg-path-field" type="text" readonly value="config/settings.json">
+                    <input id="cfg-settings-path" class="cfg-path-field" type="text" readonly value="" placeholder="Cargando ruta...">
                     <div class="cfg-path-actions">
                         <button type="button" id="btn-open-config" class="asst-link-btn">Abrir carpeta de settings.json ↗</button>
                     </div>
@@ -467,6 +578,119 @@
             </div>
         </div>
     </div>
+
+    {% if has_assistant %}
+    <!-- Modal de Configuración y Diagnóstico del Modelo Local -->
+    <div id="model-config-modal" class="modal-backdrop" aria-hidden="true">
+        <div class="modal-box settings-modal-box model-cfg-modal-box">
+            <div class="modal-head">
+                <div class="model-cfg-title-wrap">
+                    <h3 id="mcfg-title">Configurar modelo local</h3>
+                    <span id="mcfg-subtitle" class="cfg-hint">Diagnóstico de hardware y parámetros de ejecución</span>
+                </div>
+                <button type="button" id="btn-mcfg-close" class="tb-btn" aria-label="Cerrar">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+                </button>
+            </div>
+
+            <div class="settings-modal-body">
+                <!-- Veredicto de Compatibilidad con el Equipo -->
+                <div id="mcfg-verdict-box" class="verdict-box is-info">
+                    <div class="verdict-head">
+                        <span id="mcfg-verdict-badge" class="verdict-badge">Evaluando...</span>
+                        <span id="mcfg-verdict-mem" class="verdict-mem">-- GB</span>
+                    </div>
+                    <p id="mcfg-verdict-summary" class="verdict-summary"></p>
+                    <ul id="mcfg-risks-list" class="verdict-list is-hidden"></ul>
+                </div>
+
+                <!-- Comparativa Técnica PC vs Modelo -->
+                <div class="cfg-section">
+                    <span class="cfg-section-title">COMPARATIVA CON SU EQUIPO</span>
+                    <div class="kv-list">
+                        <div class="kv-row">
+                            <span class="kv-key">Memoria estimada</span>
+                            <span id="mcfg-cmp-mem" class="kv-val">--</span>
+                        </div>
+                        <div class="kv-row">
+                            <span class="kv-key">Contexto máx. recomendado</span>
+                            <span id="mcfg-cmp-ctx" class="kv-val">--</span>
+                        </div>
+                        <div class="kv-row">
+                            <span class="kv-key">VRAM asignable segura</span>
+                            <span id="mcfg-cmp-vram" class="kv-val">--</span>
+                        </div>
+                        <div class="kv-row">
+                            <span class="kv-key">Capas en GPU</span>
+                            <span id="mcfg-cmp-layers" class="kv-val">--</span>
+                        </div>
+                    </div>
+                    <div class="bar-bg" style="height: 7px; margin-top: 4px;">
+                        <div id="mcfg-mem-bar" class="bar-fill bar-ram"></div>
+                    </div>
+                </div>
+
+                <!-- Parámetros de Ejecución -->
+                <div class="cfg-section">
+                    <span class="cfg-section-title">PARÁMETROS DE EJECUCIÓN</span>
+
+                    <div class="asst-field-group">
+                        <span class="asst-label">Procesamiento</span>
+                        <div class="asst-mode-pills" style="margin: 2px 0;" role="group" aria-label="Modo de procesamiento">
+                            <div id="mcfg-gpu-slider" class="asst-mode-slider"></div>
+                            <button type="button" class="asst-mode-pill mcfg-gpu-pill is-active" data-gpu-mode="cpu">Solo CPU</button>
+                            <button type="button" class="asst-mode-pill mcfg-gpu-pill" data-gpu-mode="gpu">GPU Dedicada</button>
+                        </div>
+                        <p id="mcfg-gpu-hint" class="cfg-hint"></p>
+                    </div>
+
+                    <div class="asst-field-group">
+                        <div class="asst-label-row">
+                            <label class="asst-label" for="mcfg-ctx-range">Ventana de contexto en tokens</label>
+                            <span id="mcfg-ctx-val" class="kv-val" style="width: auto;">4096 tokens</span>
+                        </div>
+                        <input type="range" id="mcfg-ctx-range" class="cfg-range" min="1024" max="32768" step="512" value="4096">
+                        <div class="ctx-presets">
+                            <button type="button" class="btn btn-secondary btn-xs mcfg-ctx-preset" data-ctx="1024">1024</button>
+                            <button type="button" class="btn btn-secondary btn-xs mcfg-ctx-preset" data-ctx="2048">2048</button>
+                            <button type="button" class="btn btn-secondary btn-xs mcfg-ctx-preset" data-ctx="4096">4096</button>
+                            <button type="button" class="btn btn-secondary btn-xs mcfg-ctx-preset" data-ctx="8192">8192</button>
+                            <button type="button" class="btn btn-secondary btn-xs mcfg-ctx-preset" data-ctx="16384">16384</button>
+                            <button type="button" id="btn-mcfg-apply-rec-ctx" class="asst-link-btn" style="margin-left: auto;">Aplicar recomendado</button>
+                        </div>
+                    </div>
+
+                    <div id="mcfg-vram-group" class="asst-field-group is-hidden">
+                        <div class="asst-label-row">
+                            <label class="asst-label" for="mcfg-vram-range">Límite de VRAM a asignar</label>
+                            <span id="mcfg-vram-val" class="kv-val" style="width: auto;">Automático</span>
+                        </div>
+                        <input type="range" id="mcfg-vram-range" class="cfg-range" min="0" max="8192" step="256" value="0">
+                        <span id="mcfg-vram-hint" class="cfg-hint">0 MB indica asignación automática segura.</span>
+                    </div>
+
+                    <div class="cfg-grid-2">
+                        <div class="asst-field-group">
+                            <label class="asst-label" for="mcfg-threads">Hilos de CPU</label>
+                            <input type="number" id="mcfg-threads" class="asst-input" min="0" max="64" value="0">
+                            <span class="cfg-hint">0 = automático</span>
+                        </div>
+                        <div class="asst-field-group">
+                            <label class="asst-label" for="mcfg-max-tokens">Máx. tokens por respuesta</label>
+                            <input type="number" id="mcfg-max-tokens" class="asst-input" min="128" max="4096" step="64" value="512">
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="btn-row btn-row-end">
+                <button type="button" id="btn-mcfg-reset" class="btn btn-secondary">Restablecer recomendado</button>
+                <button type="button" id="btn-mcfg-cancel" class="btn btn-secondary">Cancelar</button>
+                <button type="button" id="btn-mcfg-save" class="btn btn-primary">Guardar configuración</button>
+            </div>
+        </div>
+    </div>
+    {% endif %}
 
     <!-- Modal de Actualización Disponible -->
     <div id="update-modal" class="modal-backdrop" aria-hidden="true">

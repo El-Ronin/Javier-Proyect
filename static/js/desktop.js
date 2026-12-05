@@ -34,6 +34,14 @@ const HELP_CONTENT = {
     assistant: {
         title: "Asistente J.A.V.I.E.R. (Local vs API)",
         body: "Elige cómo piensa el chat del panel web:\n\n• Local 1B–3B (Bajo demanda): Se ejecuta 100% en tu PC sin cuentas ni internet. Solo se carga en RAM cuando envías un mensaje y se descarga automáticamente (0 MB RAM) tras unos minutos sin uso.\n\n• API Externa (Gemini / Groq / OpenRouter / Cerebras / Mistral / GitHub / OpenAI / DeepSeek): No ocupa espacio en disco ni RAM en tu PC y responde al instante usando tu propia API key."
+    },
+    models_hw: {
+        title: "Compatibilidad de Hardware y Motor Local",
+        body: "J.A.V.I.E.R. analiza la arquitectura, cuantización y capas del modelo GGUF frente a la CPU, RAM disponible y VRAM dedicada de tu equipo.\n\n• Puedes configurar cada modelo individualmente (ventana de tokens y uso de CPU o GPU dedicada) desde el botón 'Configurar'.\n• El motor llama.cpp se descarga desde GitHub Releases (ggml-org/llama.cpp) o se extrae desde paquetes locales si existen en ai/bundles."
+    },
+    models_custom: {
+        title: "Incorporar Modelos Propios (.gguf)",
+        body: "Puedes añadir tus propios modelos en formato GGUF de tres formas:\n\n1. Importar un archivo .gguf o .zip desde tu equipo.\n2. Descargar directamente desde un enlace HTTPS de Hugging Face o GitHub Releases.\n3. Copiar manualmente cualquier archivo .gguf en la carpeta ai/models y pulsar 'Actualizar lista'."
     }
 };
 
@@ -44,6 +52,13 @@ let currentAssistantMode = "local";
 let currentProviders = [];
 let hasSavedApiKey = false;
 let clearTunnelTokenArmed = false;
+let lastModelsRenderSig = "";
+let mcfgState = {
+    modelId: null,
+    draft: null,
+    evaluation: null,
+    hardware: null,
+};
 
 function api() {
     return window.pywebview && window.pywebview.api ? window.pywebview.api : null;
@@ -100,7 +115,7 @@ async function openSettingsModal() {
 
     const res = await bridge.get_visual_settings();
     document.getElementById("cfg-host").value = res.host || "0.0.0.0";
-    document.getElementById("cfg-port").value = String(res.puerto || 5001);
+    document.getElementById("cfg-port").value = String(res.puerto || currentState?.port || "");
     document.getElementById("cfg-domain").value = res.dominio_fijo || "";
 
     const tokenInput = document.getElementById("cfg-tunnel-token");
@@ -118,7 +133,7 @@ async function openSettingsModal() {
 
     const pathInput = document.getElementById("cfg-settings-path");
     if (pathInput) {
-        pathInput.value = res.config_path || "config/settings.json";
+        pathInput.value = res.config_path || "";
     }
 
     modal.classList.add("is-open");
@@ -131,17 +146,22 @@ function closeSettingsModal() {
 
 function switchTab(tabName) {
     const slider = document.getElementById("tab-slider");
+    const isModels = tabName === "models" && Boolean(document.getElementById("panel-models"));
     const isAdv = tabName === "advanced";
-    if (slider) slider.classList.toggle("at-advanced", isAdv);
+    if (slider) {
+        slider.classList.toggle("at-models", isModels);
+        slider.classList.toggle("at-advanced", isAdv);
+    }
 
     document.querySelectorAll(".tab-btn").forEach((btn) => {
-        const active = btn.dataset.tab === tabName;
+        const active = btn.dataset.tab === (isModels ? "models" : (isAdv ? "advanced" : "general"));
         btn.classList.toggle("is-active", active);
         btn.setAttribute("aria-selected", String(active));
     });
 
-    document.getElementById("panel-general").classList.toggle("is-active", !isAdv);
-    document.getElementById("panel-advanced").classList.toggle("is-active", isAdv);
+    document.getElementById("panel-general")?.classList.toggle("is-active", !isModels && !isAdv);
+    document.getElementById("panel-models")?.classList.toggle("is-active", isModels);
+    document.getElementById("panel-advanced")?.classList.toggle("is-active", isAdv);
 }
 
 function renderState(s) {
@@ -203,6 +223,7 @@ function renderState(s) {
 
     // Asistente J.A.V.I.E.R.
     renderAssistant(s.assistant);
+    renderModelsPanel(s);
 
     // Modal de actualización
     renderUpdateModal(s.update);
@@ -317,7 +338,8 @@ function renderAssistant(asst) {
     if (!assistantFormInitialized) {
         document.getElementById("sw-assistant-active").checked = Boolean(asst.activo);
         setAssistantModeUI(asst.modo || "local");
-        document.getElementById("asst-local-model").value = asst.modelo_local || "qwen2.5-3b";
+        const defaultLocal = asst.default_local_model || asst.local?.default_model || asst.local?.catalog?.[0]?.id || "";
+        document.getElementById("asst-local-model").value = asst.modelo_local || defaultLocal;
         document.getElementById("asst-idle-min").value = String(
             asst.inactividad_min !== undefined ? asst.inactividad_min : 5
         );
@@ -331,13 +353,36 @@ function renderAssistant(asst) {
                 provSel.appendChild(opt);
             });
         }
-        provSel.value = asst.proveedor_api || "gemini";
+        const defaultProv = asst.default_api_provider || currentProviders[0]?.id || "";
+        provSel.value = asst.proveedor_api || defaultProv;
         populateApiModels(provSel.value, asst.modelo_api);
         assistantFormInitialized = true;
     }
 
     // Actualizaciones en vivo (estado local, descargas y clave guardada)
     const loc = asst.local || {};
+    const modelSelect = document.getElementById("asst-local-model");
+    if (modelSelect && Array.isArray(loc.catalog) && loc.catalog.length > 0) {
+        const sig = loc.catalog.map((c) => `${c.id}:${c.installed}`).join("|");
+        if (modelSelect.dataset.sig !== sig) {
+            const defaultLocal = asst.default_local_model || loc.default_model || loc.catalog[0]?.id || "";
+            const prevVal = asst.modelo_local || modelSelect.value || defaultLocal;
+            modelSelect.innerHTML = "";
+            loc.catalog.forEach((c) => {
+                const opt = document.createElement("option");
+                opt.value = c.id;
+                opt.textContent = c.is_custom
+                    ? `${c.short_name || c.name} · Personalizado`
+                    : `${c.name}`;
+                modelSelect.appendChild(opt);
+            });
+            modelSelect.value = loc.catalog.some((c) => c.id === prevVal) ? prevVal : defaultLocal;
+            modelSelect.dataset.sig = sig;
+        } else if (asst.modelo_local && modelSelect.value !== asst.modelo_local) {
+            modelSelect.value = asst.modelo_local;
+        }
+    }
+
     const statusBadge = document.getElementById("asst-local-status");
     const dlWrap = document.getElementById("asst-dl-wrap");
     const dlBar = document.getElementById("asst-dl-bar");
@@ -388,6 +433,420 @@ function renderAssistant(asst) {
     document.getElementById("btn-asst-clear-key").disabled = !hasSavedApiKey;
     updateApiModelVisibility();
     renderSavedApisBar(asst, window.__selectSavedApiDesktop);
+}
+
+function renderModelsPanel(s) {
+    const panel = document.getElementById("panel-models");
+    if (!panel || !s || !s.assistant) return;
+
+    const asst = s.assistant;
+    const loc = asst.local || {};
+    const hw = s.hardware || {};
+
+    // 1. Recursos del equipo y motor
+    const cpuEl = document.getElementById("hw-cpu-val");
+    const ramEl = document.getElementById("hw-ram-val");
+    const gpuEl = document.getElementById("hw-gpu-val");
+    const rtEl = document.getElementById("hw-runtime-val");
+    const btnRtInstall = document.getElementById("btn-runtime-install");
+
+    if (cpuEl) {
+        cpuEl.textContent = hw.cpu_name
+            ? `${hw.cpu_name} · ${hw.cpu_physical_cores || "--"}N/${hw.cpu_logical_cores || "--"}H`
+            : "Detectando...";
+        cpuEl.title = cpuEl.textContent;
+    }
+    if (ramEl) {
+        ramEl.textContent = hw.ram_total_gb
+            ? `${hw.ram_available_gb} GB libres / ${hw.ram_total_gb} GB`
+            : "-- GB";
+    }
+    if (gpuEl) {
+        if (hw.has_dedicated_gpu) {
+            gpuEl.textContent = `${hw.gpu_name} · ${hw.vram_total_gb} GB VRAM`;
+            gpuEl.title = gpuEl.textContent;
+        } else {
+            gpuEl.textContent = hw.gpu_name || "Sin GPU dedicada";
+        }
+    }
+    if (rtEl) {
+        if (loc.runtime_ready) {
+            const bk = loc.runtime_backend === "vulkan" ? "Vulkan GPU" : "CPU";
+            rtEl.textContent = `Instalado · ${bk}`;
+        } else {
+            rtEl.textContent = loc.runtime_bundle_available
+                ? "Paquete offline listo"
+                : "No instalado";
+        }
+    }
+    if (btnRtInstall) {
+        btnRtInstall.disabled = Boolean(loc.downloading);
+        if (!loc.runtime_ready) {
+            btnRtInstall.textContent = loc.runtime_bundle_available ? "Instalar paquete motor" : "Instalar motor";
+        } else if (hw.has_dedicated_gpu && loc.runtime_backend !== "vulkan") {
+            btnRtInstall.textContent = "Cambiar a motor Vulkan";
+        } else {
+            btnRtInstall.textContent = "Reinstalar motor";
+        }
+    }
+
+    // 2. Ubicación
+    const dirInput = document.getElementById("models-dir-path");
+    if (dirInput && loc.models_dir) {
+        dirInput.value = loc.models_dir;
+    }
+
+    // 3. Progreso global en pestaña Modelos
+    const dlBox = document.getElementById("models-dl-global");
+    const dlBar = document.getElementById("models-dl-bar");
+    const dlText = document.getElementById("models-dl-text");
+    if (dlBox) {
+        if (loc.downloading) {
+            dlBox.classList.remove("is-hidden");
+            if (dlBar) dlBar.style.width = `${Math.round(loc.download_pct || 0)}%`;
+            if (dlText) dlText.textContent = loc.download_stage || "Procesando...";
+        } else {
+            dlBox.classList.add("is-hidden");
+        }
+    }
+
+    const installedCount = Array.isArray(loc.installed_models) ? loc.installed_models.length : 0;
+    const countPill = document.getElementById("models-count-pill");
+    if (countPill) {
+        countPill.textContent = installedCount === 1 ? "1 instalado" : `${installedCount} instalados`;
+        countPill.className = `asst-status-badge${installedCount > 0 ? " is-online" : ""}`;
+    }
+
+    // 4. Biblioteca de modelos (evitar reconstruir DOM si no cambió nada relevante)
+    const catalog = Array.isArray(loc.catalog) ? loc.catalog : [];
+    const renderSig = JSON.stringify({
+        sel: asst.modelo_local,
+        rt: loc.runtime_ready,
+        dl: loc.downloading,
+        dlm: loc.downloading_model,
+        run: loc.running_model,
+        items: catalog.map((c) => [
+            c.id,
+            c.installed,
+            c.bundle_available,
+            c.compatibility?.tier,
+            c.config?.ctx_size,
+            c.config?.use_gpu,
+        ]),
+    });
+    if (renderSig === lastModelsRenderSig) return;
+    lastModelsRenderSig = renderSig;
+
+    const listEl = document.getElementById("models-library-list");
+    if (!listEl) return;
+    listEl.innerHTML = "";
+
+    const customItems = catalog.filter((c) => c.is_custom);
+    const officialItems = catalog.filter((c) => !c.is_custom);
+
+    const appendGroup = (title, items) => {
+        if (!items.length) return;
+        const lbl = document.createElement("div");
+        lbl.className = "models-group-label";
+        lbl.textContent = title;
+        listEl.appendChild(lbl);
+
+        items.forEach((item) => {
+            const isSelected = item.id === asst.modelo_local;
+            const isInstalled = Boolean(item.installed);
+            const isReady = Boolean(loc.runtime_ready && isInstalled);
+            const isThisDownloading = Boolean(loc.downloading && loc.downloading_model === item.id);
+            const compat = item.compatibility || {};
+            const cfg = item.config || {};
+
+            const card = document.createElement("div");
+            card.className = `model-lib-card${isSelected ? " is-selected" : ""}`;
+
+            const top = document.createElement("div");
+            top.className = "model-lib-top";
+
+            const titleEl = document.createElement("div");
+            titleEl.className = "model-lib-title";
+            titleEl.textContent = item.short_name || item.name;
+            top.appendChild(titleEl);
+
+            const badges = document.createElement("div");
+            badges.className = "model-lib-badges";
+
+            if (item.is_custom) {
+                const bc = document.createElement("span");
+                bc.className = "m-pill is-custom";
+                bc.textContent = "Personalizado";
+                badges.appendChild(bc);
+            }
+            if (isReady) {
+                const bi = document.createElement("span");
+                bi.className = "m-pill is-installed";
+                bi.textContent = "Instalado";
+                badges.appendChild(bi);
+            } else if (isInstalled && !loc.runtime_ready) {
+                const bm = document.createElement("span");
+                bm.className = "m-pill";
+                bm.textContent = "Falta motor";
+                badges.appendChild(bm);
+            }
+            if (isSelected) {
+                const ba = document.createElement("span");
+                ba.className = "m-pill is-active";
+                ba.textContent = "Activo";
+                badges.appendChild(ba);
+            }
+            if (compat.tier_label) {
+                const bf = document.createElement("span");
+                bf.className = `m-pill is-fit-${compat.severity || "info"}`;
+                bf.textContent = compat.tier_label.split("·")[0].trim();
+                bf.title = compat.tier_label;
+                badges.appendChild(bf);
+            }
+            top.appendChild(badges);
+            card.appendChild(top);
+
+            const meta = document.createElement("div");
+            meta.className = "model-lib-meta";
+            const parts = [
+                item.size_label || "",
+                item.quant || "",
+                item.architecture ? item.architecture.toUpperCase() : "",
+                `${cfg.ctx_size || 4096} tokens`,
+                cfg.use_gpu ? "GPU" : "CPU",
+            ].filter(Boolean);
+            meta.textContent = parts.join(" · ");
+            card.appendChild(meta);
+
+            if (item.description) {
+                const desc = document.createElement("div");
+                desc.className = "model-lib-desc";
+                desc.textContent = item.description;
+                card.appendChild(desc);
+            }
+
+            const srcRow = document.createElement("div");
+            srcRow.className = "model-lib-source";
+            const srcTxt = document.createElement("span");
+            srcTxt.textContent = `Origen: ${item.source_provider || "Local"}`;
+            srcRow.appendChild(srcTxt);
+            if (item.repo_url) {
+                const srcBtn = document.createElement("button");
+                srcBtn.type = "button";
+                srcBtn.className = "asst-link-btn";
+                srcBtn.textContent = "Ver origen ↗";
+                srcBtn.addEventListener("click", () => api()?.open_url(item.repo_url));
+                srcRow.appendChild(srcBtn);
+            }
+            card.appendChild(srcRow);
+
+            const actions = document.createElement("div");
+            actions.className = "model-lib-actions";
+
+            if (!isReady) {
+                const dlBtn = document.createElement("button");
+                dlBtn.type = "button";
+                dlBtn.className = "btn btn-primary btn-xs";
+                dlBtn.disabled = Boolean(loc.downloading);
+                if (isThisDownloading) {
+                    dlBtn.textContent = "Instalando...";
+                } else if (isInstalled && !loc.runtime_ready) {
+                    dlBtn.textContent = "Instalar motor";
+                } else if (item.bundle_available) {
+                    dlBtn.textContent = "Instalar paquete";
+                } else {
+                    dlBtn.textContent = "Descargar";
+                }
+                dlBtn.addEventListener("click", async () => {
+                    const res = await api()?.download_local_model(item.id);
+                    showToast(res?.message || "Iniciando instalación...");
+                    pollState();
+                });
+                actions.appendChild(dlBtn);
+            } else if (!isSelected) {
+                const useBtn = document.createElement("button");
+                useBtn.type = "button";
+                useBtn.className = "btn btn-primary btn-xs";
+                useBtn.textContent = "Seleccionar";
+                useBtn.addEventListener("click", async () => {
+                    const res = await api()?.save_assistant_config(
+                        collectAssistantConfig({ modelo_local: item.id })
+                    );
+                    if (res?.assistant) renderAssistant(res.assistant);
+                    showToast("✓ Modelo local seleccionado");
+                    pollState();
+                });
+                actions.appendChild(useBtn);
+            }
+
+            const cfgBtn = document.createElement("button");
+            cfgBtn.type = "button";
+            cfgBtn.className = "btn btn-secondary btn-xs";
+            cfgBtn.textContent = "Configurar";
+            cfgBtn.addEventListener("click", () => openModelConfigModal(item.id));
+            actions.appendChild(cfgBtn);
+
+            if (isInstalled) {
+                const delBtn = document.createElement("button");
+                delBtn.type = "button";
+                delBtn.className = "btn btn-danger btn-xs";
+                delBtn.disabled = Boolean(loc.downloading);
+                delBtn.textContent = "Eliminar";
+                delBtn.addEventListener("click", async () => {
+                    const res = await api()?.delete_local_model(item.id);
+                    showToast(res?.message || "Modelo eliminado");
+                    pollState();
+                });
+                actions.appendChild(delBtn);
+            }
+
+            card.appendChild(actions);
+            listEl.appendChild(card);
+        });
+    };
+
+    appendGroup("Modelos añadidos por el usuario", customItems);
+    appendGroup("Catálogo oficial recomendado", officialItems);
+}
+
+function setModelCfgGpuUI(useGpu) {
+    const isGpu = Boolean(useGpu);
+    const slider = document.getElementById("mcfg-gpu-slider");
+    if (slider) slider.classList.toggle("at-api", isGpu);
+    document.querySelectorAll(".mcfg-gpu-pill").forEach((btn) => {
+        btn.classList.toggle("is-active", (btn.dataset.gpuMode === "gpu") === isGpu);
+    });
+    const vramGroup = document.getElementById("mcfg-vram-group");
+    if (vramGroup) vramGroup.classList.toggle("is-hidden", !isGpu);
+}
+
+function updateModelCfgModalFromEval(data) {
+    if (!data || !data.evaluation) return;
+    const hw = data.hardware || {};
+    const ev = data.evaluation;
+    const model = data.model || {};
+    mcfgState.evaluation = ev;
+    mcfgState.hardware = hw;
+
+    const vbox = document.getElementById("mcfg-verdict-box");
+    if (vbox) {
+        vbox.className = `verdict-box is-${ev.severity || "info"}`;
+    }
+    document.getElementById("mcfg-verdict-badge").textContent = ev.tier_label || "Evaluado";
+    document.getElementById("mcfg-verdict-mem").textContent = `${ev.total_required_gb} GB req.`;
+    document.getElementById("mcfg-verdict-summary").textContent = ev.summary || "";
+
+    const risksEl = document.getElementById("mcfg-risks-list");
+    if (risksEl) {
+        const items = [...(ev.risks || []), ...(ev.recommendations || [])];
+        risksEl.innerHTML = "";
+        if (items.length > 0) {
+            items.forEach((txt) => {
+                const li = document.createElement("li");
+                li.textContent = txt;
+                risksEl.appendChild(li);
+            });
+            risksEl.classList.remove("is-hidden");
+        } else {
+            risksEl.classList.add("is-hidden");
+        }
+    }
+
+    document.getElementById("mcfg-cmp-mem").textContent =
+        `${ev.estimated_ram_usage_gb} GB RAM + ${ev.estimated_vram_usage_gb} GB VRAM (de ${hw.ram_available_gb || "--"} GB libres)`;
+    document.getElementById("mcfg-cmp-ctx").textContent =
+        `${Number(ev.recommended_max_ctx || 4096).toLocaleString()} tokens máx. (sugerido ${Number(ev.recommended_ctx || 4096).toLocaleString()})`;
+    document.getElementById("mcfg-cmp-vram").textContent = hw.has_dedicated_gpu
+        ? `${ev.max_assignable_vram_mb} MB seguros (${hw.vram_total_mb} MB totales)`
+        : "Sin GPU dedicada";
+    document.getElementById("mcfg-cmp-layers").textContent =
+        `${ev.gpu_layers_assigned} / ${ev.total_layers} capas (${ev.gpu_offload_pct}%)`;
+
+    const memBar = document.getElementById("mcfg-mem-bar");
+    if (memBar) {
+        const pct = hw.ram_available_gb > 0
+            ? Math.min(100, Math.round((ev.estimated_ram_usage_gb / hw.ram_available_gb) * 100))
+            : 100;
+        memBar.style.width = `${pct}%`;
+        memBar.className = `bar-fill ${ev.severity === "danger" ? "bar-gpu" : (ev.severity === "warn" ? "bar-gpu" : "bar-ram")}`;
+    }
+
+    const gpuHint = document.getElementById("mcfg-gpu-hint");
+    if (gpuHint) {
+        if (!hw.has_dedicated_gpu) {
+            gpuHint.textContent = "No se detectó GPU dedicada; se recomienda mantener procesamiento en Solo CPU.";
+        } else if (!hw.vulkan_available) {
+            gpuHint.textContent = "GPU detectada, pero falta vulkan-1.dll en el sistema.";
+        } else {
+            gpuHint.textContent = `GPU detectada: ${hw.gpu_name} (${hw.vram_total_gb} GB VRAM).`;
+        }
+    }
+
+    const ctxRange = document.getElementById("mcfg-ctx-range");
+    if (ctxRange) {
+        const maxCtx = Math.max(2048, Number(model.context_length_max || ev.model_max_ctx || 32768));
+        ctxRange.max = String(maxCtx);
+    }
+
+    const vramRange = document.getElementById("mcfg-vram-range");
+    if (vramRange) {
+        const maxVram = Math.max(1024, Number(hw.vram_total_mb || 8192));
+        vramRange.max = String(maxVram);
+    }
+
+    document.querySelectorAll(".mcfg-ctx-preset").forEach((btn) => {
+        btn.classList.toggle("is-active", Number(btn.dataset.ctx) === Number(mcfgState.draft?.ctx_size));
+    });
+}
+
+async function refreshModelConfigEvaluation() {
+    if (!mcfgState.modelId || !mcfgState.draft) return;
+    const res = await api()?.evaluate_model_fit(mcfgState.modelId, mcfgState.draft);
+    if (res?.ok) {
+        updateModelCfgModalFromEval(res);
+    }
+}
+
+async function openModelConfigModal(modelId) {
+    const modal = document.getElementById("model-config-modal");
+    const bridge = api();
+    if (!modal || !bridge) return;
+
+    const res = await bridge.evaluate_model_fit(modelId, null);
+    if (!res?.ok) return;
+
+    const model = res.model || {};
+    const eff = res.evaluation?.effective_config || {};
+    mcfgState.modelId = modelId;
+    mcfgState.draft = {
+        ctx_size: eff.ctx_size || 4096,
+        use_gpu: Boolean(eff.use_gpu),
+        vram_limit_mb: Number(eff.vram_limit_mb || 0),
+        gpu_layers: Number(eff.gpu_layers ?? -1),
+        threads: Number(eff.threads || 0),
+        max_tokens: Number(eff.max_tokens || 512),
+    };
+
+    document.getElementById("mcfg-title").textContent = `Configurar: ${model.short_name || model.name || modelId}`;
+    document.getElementById("mcfg-subtitle").textContent =
+        `${model.filename || ""} · ${model.size_label || ""} · ${model.quant || "GGUF"}`;
+
+    document.getElementById("mcfg-ctx-range").value = String(mcfgState.draft.ctx_size);
+    document.getElementById("mcfg-ctx-val").textContent = `${mcfgState.draft.ctx_size.toLocaleString()} tokens`;
+    document.getElementById("mcfg-vram-range").value = String(mcfgState.draft.vram_limit_mb);
+    document.getElementById("mcfg-vram-val").textContent =
+        mcfgState.draft.vram_limit_mb > 0 ? `${mcfgState.draft.vram_limit_mb} MB` : "Automático";
+    document.getElementById("mcfg-threads").value = String(mcfgState.draft.threads);
+    document.getElementById("mcfg-max-tokens").value = String(mcfgState.draft.max_tokens);
+    setModelCfgGpuUI(mcfgState.draft.use_gpu);
+
+    updateModelCfgModalFromEval(res);
+    modal.classList.add("is-open");
+}
+
+function closeModelConfigModal() {
+    const modal = document.getElementById("model-config-modal");
+    if (modal) modal.classList.remove("is-open");
 }
 
 function formatAgo(epochSeconds) {
@@ -815,9 +1274,8 @@ function bindEvents() {
 
         document.getElementById("btn-asst-get-key").addEventListener("click", () => {
             const provId = document.getElementById("asst-api-provider").value;
-            const prov = currentProviders.find((p) => p.id === provId);
-            const url = prov?.key_url || "https://aistudio.google.com/apikey";
-            api()?.open_url(url);
+            const prov = currentProviders.find((p) => p.id === provId) || currentProviders[0];
+            if (prov?.key_url) api()?.open_url(prov.key_url);
         });
 
         document.getElementById("btn-asst-eye").addEventListener("click", () => {
@@ -865,6 +1323,192 @@ function bindEvents() {
         });
     }
 
+    // Pestaña Modelos IA y Modal de Configuración
+    if (document.getElementById("panel-models")) {
+        document.getElementById("btn-models-open-dir")?.addEventListener("click", () => api()?.open_models_dir());
+        document.getElementById("btn-models-copy-dir")?.addEventListener("click", async () => {
+            const p = document.getElementById("models-dir-path")?.value;
+            if (!p) return;
+            await api()?.copy_text(p);
+            showToast("✓ Ruta de modelos copiada");
+        });
+        document.getElementById("btn-models-rescan")?.addEventListener("click", async () => {
+            lastModelsRenderSig = "";
+            const res = await api()?.rescan_local_models();
+            if (res?.assistant && currentState) {
+                currentState.assistant = res.assistant;
+                renderAssistant(res.assistant);
+                renderModelsPanel(currentState);
+            }
+            showToast("✓ Lista de modelos actualizada");
+        });
+        document.getElementById("btn-runtime-open-dir")?.addEventListener("click", () => api()?.open_runtime_dir());
+        document.getElementById("btn-runtime-source")?.addEventListener("click", () => {
+            const url = currentState?.assistant?.local?.runtime_repo_url;
+            if (url) api()?.open_url(url);
+        });
+        document.getElementById("btn-runtime-install")?.addEventListener("click", async () => {
+            const preferGpu = Boolean(currentState?.hardware?.has_dedicated_gpu && currentState?.hardware?.vulkan_available);
+            const res = await api()?.install_local_runtime(preferGpu);
+            showToast(res?.message || "Instalando motor llama.cpp...");
+            pollState();
+        });
+        document.getElementById("btn-models-cancel-dl")?.addEventListener("click", async () => {
+            await api()?.cancel_local_download();
+            showToast("Cancelando operación...");
+            pollState();
+        });
+
+        document.querySelectorAll(".custom-add-pill").forEach((btn) => {
+            btn.addEventListener("click", () => {
+                const isUrl = btn.dataset.addMode === "url";
+                document.getElementById("custom-add-slider")?.classList.toggle("at-api", isUrl);
+                document.querySelectorAll(".custom-add-pill").forEach((p) => {
+                    p.classList.toggle("is-active", p === btn);
+                });
+                document.getElementById("custom-import-panel")?.classList.toggle("is-hidden", isUrl);
+                document.getElementById("custom-url-panel")?.classList.toggle("is-hidden", !isUrl);
+            });
+        });
+
+        document.getElementById("btn-import-model-file")?.addEventListener("click", async () => {
+            const res = await api()?.import_local_model_dialog();
+            if (res && !res.cancelled) {
+                showToast(res.message || "Importando modelo...");
+                lastModelsRenderSig = "";
+                pollState();
+            }
+        });
+        document.getElementById("btn-browse-hf")?.addEventListener("click", () => {
+            const url = currentState?.assistant?.local?.browse_models_url;
+            if (url) api()?.open_url(url);
+        });
+        document.getElementById("btn-download-custom-url")?.addEventListener("click", async () => {
+            const urlEl = document.getElementById("custom-model-url");
+            const nameEl = document.getElementById("custom-model-name");
+            const url = (urlEl?.value || "").trim();
+            if (!url) {
+                showToast("Ingresa un enlace directo al archivo .gguf");
+                return;
+            }
+            const res = await api()?.download_custom_model_url(url, (nameEl?.value || "").trim());
+            showToast(res?.message || "Iniciando descarga...");
+            if (res?.ok && urlEl) {
+                urlEl.value = "";
+                if (nameEl) nameEl.value = "";
+            }
+            pollState();
+        });
+
+        document.getElementById("btn-asst-cfg-selected")?.addEventListener("click", () => {
+            const modelId = document.getElementById("asst-local-model")?.value;
+            if (modelId) openModelConfigModal(modelId);
+        });
+        document.getElementById("btn-asst-open-models-tab")?.addEventListener("click", () => {
+            switchTab("models");
+        });
+    }
+
+    // Modal Configuración de Modelo Local
+    if (document.getElementById("model-config-modal")) {
+        document.getElementById("btn-mcfg-close")?.addEventListener("click", closeModelConfigModal);
+        document.getElementById("btn-mcfg-cancel")?.addEventListener("click", closeModelConfigModal);
+        document.getElementById("model-config-modal")?.addEventListener("click", (e) => {
+            if (e.target.id === "model-config-modal") closeModelConfigModal();
+        });
+
+        document.querySelectorAll(".mcfg-gpu-pill").forEach((btn) => {
+            btn.addEventListener("click", () => {
+                if (!mcfgState.draft) return;
+                const useGpu = btn.dataset.gpuMode === "gpu";
+                mcfgState.draft.use_gpu = useGpu;
+                setModelCfgGpuUI(useGpu);
+                refreshModelConfigEvaluation();
+            });
+        });
+
+        document.getElementById("mcfg-ctx-range")?.addEventListener("input", (e) => {
+            if (!mcfgState.draft) return;
+            const val = Number(e.target.value);
+            mcfgState.draft.ctx_size = val;
+            document.getElementById("mcfg-ctx-val").textContent = `${val.toLocaleString()} tokens`;
+            refreshModelConfigEvaluation();
+        });
+
+        document.querySelectorAll(".mcfg-ctx-preset").forEach((btn) => {
+            btn.addEventListener("click", () => {
+                if (!mcfgState.draft) return;
+                const val = Number(btn.dataset.ctx);
+                mcfgState.draft.ctx_size = val;
+                document.getElementById("mcfg-ctx-range").value = String(val);
+                document.getElementById("mcfg-ctx-val").textContent = `${val.toLocaleString()} tokens`;
+                refreshModelConfigEvaluation();
+            });
+        });
+
+        document.getElementById("btn-mcfg-apply-rec-ctx")?.addEventListener("click", () => {
+            if (!mcfgState.draft || !mcfgState.evaluation) return;
+            const rec = Number(mcfgState.evaluation.recommended_ctx || 4096);
+            mcfgState.draft.ctx_size = rec;
+            document.getElementById("mcfg-ctx-range").value = String(rec);
+            document.getElementById("mcfg-ctx-val").textContent = `${rec.toLocaleString()} tokens`;
+            refreshModelConfigEvaluation();
+        });
+
+        document.getElementById("mcfg-vram-range")?.addEventListener("input", (e) => {
+            if (!mcfgState.draft) return;
+            const val = Number(e.target.value);
+            mcfgState.draft.vram_limit_mb = val;
+            document.getElementById("mcfg-vram-val").textContent = val > 0 ? `${val} MB` : "Automático";
+            refreshModelConfigEvaluation();
+        });
+
+        document.getElementById("mcfg-threads")?.addEventListener("input", (e) => {
+            if (!mcfgState.draft) return;
+            mcfgState.draft.threads = Math.max(0, Math.min(64, Number(e.target.value || 0)));
+            refreshModelConfigEvaluation();
+        });
+
+        document.getElementById("mcfg-max-tokens")?.addEventListener("input", (e) => {
+            if (!mcfgState.draft) return;
+            mcfgState.draft.max_tokens = Math.max(128, Math.min(4096, Number(e.target.value || 512)));
+        });
+
+        document.getElementById("btn-mcfg-reset")?.addEventListener("click", () => {
+            if (!mcfgState.evaluation) return;
+            const ev = mcfgState.evaluation;
+            mcfgState.draft = {
+                ctx_size: Number(ev.recommended_ctx || 4096),
+                use_gpu: Boolean(ev.recommended_use_gpu),
+                vram_limit_mb: 0,
+                gpu_layers: -1,
+                threads: Number(ev.recommended_threads || 0),
+                max_tokens: 512,
+            };
+            document.getElementById("mcfg-ctx-range").value = String(mcfgState.draft.ctx_size);
+            document.getElementById("mcfg-ctx-val").textContent = `${mcfgState.draft.ctx_size.toLocaleString()} tokens`;
+            document.getElementById("mcfg-vram-range").value = "0";
+            document.getElementById("mcfg-vram-val").textContent = "Automático";
+            document.getElementById("mcfg-threads").value = String(mcfgState.draft.threads);
+            document.getElementById("mcfg-max-tokens").value = "512";
+            setModelCfgGpuUI(mcfgState.draft.use_gpu);
+            refreshModelConfigEvaluation();
+        });
+
+        document.getElementById("btn-mcfg-save")?.addEventListener("click", async () => {
+            if (!mcfgState.modelId || !mcfgState.draft) return;
+            const res = await api()?.save_local_model_config(mcfgState.modelId, mcfgState.draft);
+            if (res?.ok) {
+                lastModelsRenderSig = "";
+                closeModelConfigModal();
+                showToast("✓ Configuración del modelo guardada");
+                pollState();
+            } else {
+                showToast(res?.message || "No se pudo guardar la configuración");
+            }
+        });
+    }
+
     // Actualizaciones
     document.getElementById("btn-check-updates").addEventListener("click", async () => {
         showToast("Buscando actualizaciones en GitHub...");
@@ -899,6 +1543,7 @@ function bindEvents() {
             closeInfoModal();
             closeQrModal();
             closeSettingsModal();
+            closeModelConfigModal();
         }
     });
 }

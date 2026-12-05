@@ -32,6 +32,7 @@ BASE_HIDDEN_IMPORTS = [
     "plugins.telemetry",
     "plugins.tunnel",
     "plugins.portal",
+    "plugins.secret_store",
     "cryptography.hazmat.primitives.ciphers.aead",
     "segno",
     "webview",
@@ -42,6 +43,7 @@ BASE_HIDDEN_IMPORTS = [
 
 AI_MODULES = (
     "plugins.files",
+    "plugins.local_hardware",
     "plugins.ai_local",
     "plugins.assistant",
 )
@@ -116,8 +118,16 @@ def find_iscc() -> str | None:
         os.path.join(
             os.environ.get("LOCALAPPDATA", ""), "Programs", "Inno Setup 6", "ISCC.exe"
         ),
-        r"C:\Program Files (x86)\Inno Setup 6\ISCC.exe",
-        r"C:\Program Files\Inno Setup 6\ISCC.exe",
+        os.path.join(
+            os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"),
+            "Inno Setup 6",
+            "ISCC.exe",
+        ),
+        os.path.join(
+            os.environ.get("ProgramFiles", r"C:\Program Files"),
+            "Inno Setup 6",
+            "ISCC.exe",
+        ),
     ]
     for path in candidates:
         if path and os.path.isfile(path):
@@ -181,6 +191,16 @@ def run_pyinstaller(
         "--collect-all",
         "pythonnet",
     ]
+    if spec["include_ai"]:
+        bundles_dir = os.path.join(REPO_ROOT, "ai_bundles")
+        if os.path.isdir(bundles_dir):
+            has_bundles = any(
+                f.lower().endswith((".zip", ".tar.gz", ".tgz", ".gz", ".gguf"))
+                for f in os.listdir(bundles_dir)
+                if os.path.isfile(os.path.join(bundles_dir, f))
+            )
+            if has_bundles:
+                cmd.extend(["--add-data", f"{bundles_dir}{os.pathsep}ai_bundles"])
     for mod in spec["hidden_imports"]:
         cmd.extend(["--hidden-import", mod])
     for mod in spec["exclude_modules"]:

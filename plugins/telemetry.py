@@ -45,9 +45,11 @@ def _obtener_temp_cpu():
 def _obtener_gpu_nvidia():
     nvidia_smi = shutil.which("nvidia-smi")
     if not nvidia_smi and os.name == "nt":
+        prog_files = os.environ.get("ProgramFiles") or os.path.join(
+            os.environ.get("SystemDrive", "C:") + os.sep, "Program Files"
+        )
         candidato = os.path.join(
-            os.environ.get("SystemDrive", "C:") + os.sep,
-            "Program Files",
+            prog_files,
             "NVIDIA Corporation",
             "NVSMI",
             "nvidia-smi.exe",

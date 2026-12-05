@@ -24,6 +24,10 @@ from plugins.system import (
 from plugins.media import ajustar_volumen, alternar_reproduccion, cambiar_pista
 from plugins.telemetry import obtener_estado_sistema
 from runtime_paths import (
+    DEFAULT_API_PROVIDER,
+    DEFAULT_MAX_FILE_MB,
+    DEFAULT_SERVER_HOST,
+    DEFAULT_SERVER_PORT,
     ensure_settings_file,
     get_bundle_dir,
     get_config_file,
@@ -32,13 +36,22 @@ from runtime_paths import (
     has_ai_assistant,
 )
 from plugins.portal import generate_key, is_valid_key
-from version import APP_VERSION, PORTAL_ORIGIN
+from plugins.secret_store import cifrar_config, descifrar_config
+from version import APP_VERSION, PORTAL_DISPLAY_HOST, PORTAL_ORIGIN
 
 try:
-    from plugins.assistant import AssistantManager, LOCAL_MODELS, sanitizar_config_asistente
+    from plugins.assistant import (
+        API_PROVIDERS,
+        AssistantManager,
+        LOCAL_MODELS,
+        is_valid_custom_model_id,
+        sanitizar_config_asistente,
+    )
 except ImportError:
+    API_PROVIDERS = {}
     AssistantManager = None
     LOCAL_MODELS = {}
+    is_valid_custom_model_id = lambda _mid: False
     sanitizar_config_asistente = None
 
 BUNDLE_DIR = get_bundle_dir()
@@ -53,7 +66,14 @@ def cargar_configuracion():
     if not os.path.exists(ruta_final):
         return {}
     with open(ruta_final, "r", encoding="utf-8") as archivo:
-        return json.load(archivo)
+        crudo = json.load(archivo)
+    descifrado, hay_texto_plano = descifrar_config(crudo)
+    if hay_texto_plano and os.path.abspath(ruta_final) == os.path.abspath(RUTA_CONFIG):
+        try:
+            guardar_configuracion(descifrado)
+        except OSError:
+            pass
+    return descifrado
 
 def guardar_configuracion(datos):
     global _config_mtime
@@ -61,10 +81,11 @@ def guardar_configuracion(datos):
         cfg_dir = os.path.dirname(RUTA_CONFIG)
         if cfg_dir:
             os.makedirs(cfg_dir, exist_ok=True)
+        datos_cifrados = cifrar_config(datos)
         tmp_path = f"{RUTA_CONFIG}.{os.getpid()}.{threading.get_ident()}.tmp"
         try:
             with open(tmp_path, "w", encoding="utf-8") as archivo:
-                json.dump(datos, archivo, indent=4)
+                json.dump(datos_cifrados, archivo, indent=4)
                 archivo.flush()
                 os.fsync(archivo.fileno())
             os.replace(tmp_path, RUTA_CONFIG)
@@ -183,7 +204,7 @@ def sincronizar_configuracion():
                     nueva_secret = config.get("seguridad", {}).get("secret_key")
                     if nueva_secret:
                         app.secret_key = nueva_secret
-                _config_mtime = mtime_actual
+                _config_mtime = os.path.getmtime(ruta_activa)
         except (OSError, json.JSONDecodeError):
             # Conserva la última configuración válida si el JSON se está editando
             pass
@@ -196,8 +217,8 @@ def obtener_pin_setup():
 
 def obtener_host_puerto():
     servidor_cfg = config.get("servidor", {})
-    host = servidor_cfg.get("host", "0.0.0.0")
-    puerto = int(servidor_cfg.get("puerto", 5001))
+    host = servidor_cfg.get("host", DEFAULT_SERVER_HOST)
+    puerto = int(servidor_cfg.get("puerto", DEFAULT_SERVER_PORT))
     return host, puerto
 
 def obtener_config_tunel():
@@ -285,7 +306,14 @@ def _normalizar_estado_asistente(raw_dict: dict) -> tuple[str, dict, dict]:
     if old_model and old_prov and not existing_models.get(old_prov):
         existing_models[old_prov] = old_model
 
-    return existing_key, existing_keys, existing_models
+    existing_local_configs: dict[str, dict] = {}
+    raw_local_cfgs = raw_dict.get("local_model_configs")
+    if isinstance(raw_local_cfgs, dict):
+        for k, v in raw_local_cfgs.items():
+            if isinstance(k, str) and isinstance(v, dict):
+                existing_local_configs[k] = dict(v)
+
+    return existing_key, existing_keys, existing_models, existing_local_configs
 
 def obtener_config_asistente():
     if sanitizar_config_asistente is None:
@@ -293,12 +321,13 @@ def obtener_config_asistente():
     with _config_lock:
         raw = config.get("asistente")
         raw_dict = raw if isinstance(raw, dict) else {}
-        existing_key, existing_keys, existing_models = _normalizar_estado_asistente(raw_dict)
+        existing_key, existing_keys, existing_models, existing_local_configs = _normalizar_estado_asistente(raw_dict)
         return sanitizar_config_asistente(
             raw_dict,
             existing_key=existing_key,
             existing_keys=existing_keys,
             existing_models=existing_models,
+            existing_local_configs=existing_local_configs,
         )
 
 def actualizar_config_asistente(parcial):
@@ -307,7 +336,7 @@ def actualizar_config_asistente(parcial):
         return {"activo": False}
     with _config_lock:
         actual = config.get("asistente") if isinstance(config.get("asistente"), dict) else {}
-        existing_key, existing_keys, existing_models = _normalizar_estado_asistente(actual)
+        existing_key, existing_keys, existing_models, existing_local_configs = _normalizar_estado_asistente(actual)
         combinado = dict(actual)
         if isinstance(parcial, dict):
             old_prov = str(actual.get("proveedor_api", "gemini") or "gemini").strip().lower()
@@ -325,6 +354,7 @@ def actualizar_config_asistente(parcial):
             existing_key=existing_key,
             existing_keys=existing_keys,
             existing_models=existing_models,
+            existing_local_configs=existing_local_configs,
         )
         config["asistente"] = sanitizado
         guardar_configuracion(config)
@@ -334,13 +364,17 @@ def _aplicar_cambio_config_asistente(parcial):
     prev = obtener_config_asistente()
     saved = actualizar_config_asistente(parcial if isinstance(parcial, dict) else {})
     if asistente_disponible() and assistant_manager is not None:
+        sel_model = saved.get("modelo_local")
+        prev_m_cfg = (prev.get("local_model_configs") or {}).get(sel_model)
+        new_m_cfg = (saved.get("local_model_configs") or {}).get(sel_model)
         if (
             not saved.get("activo")
             or saved.get("modo") != "local"
-            or saved.get("modelo_local") != prev.get("modelo_local")
+            or sel_model != prev.get("modelo_local")
+            or new_m_cfg != prev_m_cfg
         ):
             assistant_manager.local_llm.unload()
-        if saved.get("modelo_local") != prev.get("modelo_local"):
+        if sel_model != prev.get("modelo_local"):
             assistant_manager.local_llm.clear_error()
     return saved
 
@@ -359,18 +393,18 @@ def _enmascarar_secreto(valor: str) -> str:
 def obtener_ajustes_visuales() -> dict:
     with _config_lock:
         srv = config.get("servidor") if isinstance(config.get("servidor"), dict) else {}
-        host_raw = str(srv.get("host", "0.0.0.0") or "0.0.0.0").strip()
-        host = "127.0.0.1" if host_raw == "127.0.0.1" else "0.0.0.0"
+        host_raw = str(srv.get("host", DEFAULT_SERVER_HOST) or DEFAULT_SERVER_HOST).strip()
+        host = "127.0.0.1" if host_raw == "127.0.0.1" else DEFAULT_SERVER_HOST
         try:
-            puerto = int(srv.get("puerto", 5001) or 5001)
+            puerto = int(srv.get("puerto", DEFAULT_SERVER_PORT) or DEFAULT_SERVER_PORT)
         except (TypeError, ValueError):
-            puerto = 5001
+            puerto = DEFAULT_SERVER_PORT
 
         tun = obtener_config_tunel()
         token = tun.get("token", "")
-        max_mb = 100
+        max_mb = DEFAULT_MAX_FILE_MB
         if asistente_disponible():
-            max_mb = int(obtener_config_asistente().get("max_archivo_mb", 100))
+            max_mb = int(obtener_config_asistente().get("max_archivo_mb", DEFAULT_MAX_FILE_MB))
 
         return {
             "host": host,
@@ -390,14 +424,14 @@ def actualizar_ajustes_visuales(datos: dict) -> dict:
 
     with _config_lock:
         srv_actual = config.get("servidor") if isinstance(config.get("servidor"), dict) else {}
-        old_host = "127.0.0.1" if str(srv_actual.get("host", "0.0.0.0")) == "127.0.0.1" else "0.0.0.0"
+        old_host = "127.0.0.1" if str(srv_actual.get("host", DEFAULT_SERVER_HOST)) == "127.0.0.1" else DEFAULT_SERVER_HOST
         try:
-            old_port = int(srv_actual.get("puerto", 5001) or 5001)
+            old_port = int(srv_actual.get("puerto", DEFAULT_SERVER_PORT) or DEFAULT_SERVER_PORT)
         except (TypeError, ValueError):
-            old_port = 5001
+            old_port = DEFAULT_SERVER_PORT
 
         host = str(datos.get("host", old_host) or old_host).strip()
-        if host not in ("0.0.0.0", "127.0.0.1"):
+        if host not in (DEFAULT_SERVER_HOST, "127.0.0.1"):
             return {"ok": False, "message": "Modo de red no válido."}
 
         try:
@@ -564,7 +598,7 @@ def setup():
             if "seguridad" not in config:
                 config["seguridad"] = {}
             if "servidor" not in config:
-                config["servidor"] = {"host": "0.0.0.0", "puerto": 5001}
+                config["servidor"] = {"host": DEFAULT_SERVER_HOST, "puerto": DEFAULT_SERVER_PORT}
 
             nueva_secret_key = secrets.token_hex(32)
             config["seguridad"]["token_hash"] = generate_password_hash(clave_elegida, method="scrypt")
@@ -727,22 +761,34 @@ def desktop_ui():
         or not secrets.compare_digest(token, DESKTOP_UI_TOKEN)
     ):
         return "Acceso denegado.", 403
+    has_asst = asistente_disponible()
     return render_template(
         "desktop.html",
         version=APP_VERSION,
         theme=obtener_tema_ui(),
-        has_assistant=asistente_disponible(),
+        has_assistant=has_asst,
         variant=get_edition_variant(),
+        default_port=DEFAULT_SERVER_PORT,
+        portal_display_url=PORTAL_DISPLAY_HOST,
+        local_models=list(LOCAL_MODELS.values()) if has_asst else [],
+        api_providers=[{"id": p["id"], "name": p["name"]} for p in API_PROVIDERS.values()] if has_asst else [],
     )
 
 @app.route('/')
 @requerir_login
 def panel_control():
+    has_asst = asistente_disponible()
+    default_key_url = (
+        API_PROVIDERS.get(DEFAULT_API_PROVIDER, {}).get("key_url", "")
+        if has_asst
+        else ""
+    )
     return render_template(
         "index.html",
         version=APP_VERSION,
-        has_assistant=asistente_disponible(),
+        has_assistant=has_asst,
         variant=get_edition_variant(),
+        default_api_key_url=default_key_url,
     )
 
 # --- API ENDPOINTS ---
@@ -967,6 +1013,7 @@ def ruta_asistente_config():
         "api_key",
         "clear_api_key",
         "max_archivo_mb",
+        "local_model_configs",
     )
     parcial = {k: datos[k] for k in campos_permitidos if k in datos}
     saved = _aplicar_cambio_config_asistente(parcial)
@@ -984,7 +1031,7 @@ def ruta_asistente_descargar_modelo():
     datos = request.get_json(silent=True) or {}
     target = str(datos.get("modelo_local") or "").strip() if isinstance(datos, dict) else ""
     if target:
-        if target not in LOCAL_MODELS:
+        if target not in LOCAL_MODELS and not is_valid_custom_model_id(target):
             return jsonify({"status": "error", "detalle": "Modelo local no válido."}), 400
         _aplicar_cambio_config_asistente({"modelo_local": target})
     else:
@@ -1172,7 +1219,7 @@ def ruta_asistente_archivo(token):
     if not asistente_disponible():
         return _respuesta_asistente_no_disponible()
     cfg = obtener_config_asistente()
-    max_bytes = int(cfg.get("max_archivo_mb", 100) or 100) * 1024 * 1024
+    max_bytes = int(cfg.get("max_archivo_mb", DEFAULT_MAX_FILE_MB) or DEFAULT_MAX_FILE_MB) * 1024 * 1024
     path, nombre = assistant_manager.file_store.resolve(token, max_bytes=max_bytes)
     if not path or not nombre:
         return jsonify({"error": "Archivo no encontrado o enlace expirado."}), 404

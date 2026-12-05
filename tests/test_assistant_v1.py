@@ -1531,5 +1531,316 @@ class PreReleaseHardeningTests(unittest.TestCase):
             self.assertNotIn('id="chat-engine-menu"', std_html)
 
 
+class LocalModelsManagerAndHardwareTests(unittest.TestCase):
+    @staticmethod
+    def _build_synthetic_gguf_v3(path: str, arch: str = "qwen2", name: str = "TestModel", ctx: int = 32768, blocks: int = 36) -> None:
+        import struct
+
+        def _pack_str(s: str) -> bytes:
+            b = s.encode("utf-8")
+            return struct.pack("<Q", len(b)) + b
+
+        entries: list[tuple[str, int, bytes]] = [
+            ("general.architecture", 8, _pack_str(arch)),
+            ("general.name", 8, _pack_str(name)),
+            ("general.file_type", 4, struct.pack("<I", 15)),  # Q4_K_M
+            (f"{arch}.context_length", 4, struct.pack("<I", ctx)),
+            (f"{arch}.block_count", 4, struct.pack("<I", blocks)),
+            (f"{arch}.embedding_length", 4, struct.pack("<I", 2048)),
+            (f"{arch}.attention.head_count", 4, struct.pack("<I", 16)),
+            (f"{arch}.attention.head_count_kv", 4, struct.pack("<I", 2)),
+            (f"{arch}.attention.key_length", 4, struct.pack("<I", 128)),
+        ]
+        with open(path, "wb") as f:
+            f.write(struct.pack("<4sIQQ", b"GGUF", 3, 0, len(entries)))
+            for k, t, val in entries:
+                f.write(_pack_str(k))
+                f.write(struct.pack("<I", t))
+                f.write(val)
+            f.write(b"\x00" * (2 * 1024 * 1024))
+
+    def test_gguf_inspector_valid_and_invalid(self):
+        from plugins import local_hardware
+
+        tmp_dir = tempfile.mkdtemp(prefix="javier_gguf_test_")
+        self.addCleanup(lambda: shutil.rmtree(tmp_dir, ignore_errors=True))
+
+        good_path = os.path.join(tmp_dir, "mi_modelo.gguf")
+        self._build_synthetic_gguf_v3(good_path, arch="qwen2", name="MiQwenTest", ctx=16384, blocks=28)
+        info = local_hardware.inspect_gguf_file(good_path)
+        self.assertTrue(info["valid"])
+        self.assertEqual(info["version"], 3)
+        self.assertEqual(info["architecture"], "qwen2")
+        self.assertEqual(info["model_name"], "MiQwenTest")
+        self.assertEqual(info["quantization"], "Q4_K_M")
+        self.assertEqual(info["context_length_max"], 16384)
+        self.assertEqual(info["block_count"], 28)
+        self.assertEqual(info["head_count_kv"], 2)
+
+        bad_path = os.path.join(tmp_dir, "invalido.gguf")
+        with open(bad_path, "wb") as f:
+            f.write(b"NOT_GGUF_DATA_1234567890")
+        bad_info = local_hardware.inspect_gguf_file(bad_path)
+        self.assertFalse(bad_info["valid"])
+
+    def test_compatibility_evaluator_all_four_tiers(self):
+        from plugins import local_hardware
+
+        model_3b = {
+            "file_size_gb": 1.93,
+            "context_length_max": 32768,
+            "block_count": 36,
+            "head_count_kv": 2,
+            "head_dim": 128,
+        }
+        hw_strong_gpu = {
+            "cpu_physical_cores": 6,
+            "cpu_logical_cores": 12,
+            "ram_available_gb": 14.0,
+            "usable_ram_for_ai_gb": 12.5,
+            "has_dedicated_gpu": True,
+            "vram_total_mb": 8192,
+            "safe_vram_assignable_mb": 6144,
+            "vulkan_available": True,
+        }
+        ev_sobrado = local_hardware.evaluate_model_compatibility(
+            hw_strong_gpu, model_3b, {"ctx_size": 4096, "use_gpu": True}
+        )
+        self.assertEqual(ev_sobrado["tier"], "sobrado")
+        self.assertGreaterEqual(ev_sobrado["recommended_max_ctx"], 16384)
+        self.assertEqual(ev_sobrado["max_assignable_vram_mb"], 6144)
+
+        hw_justo_cpu = {
+            "cpu_physical_cores": 4,
+            "cpu_logical_cores": 8,
+            "ram_available_gb": 5.5,
+            "usable_ram_for_ai_gb": 4.0,
+            "has_dedicated_gpu": False,
+            "vram_total_mb": 0,
+            "safe_vram_assignable_mb": 0,
+            "vulkan_available": False,
+        }
+        ev_justo = local_hardware.evaluate_model_compatibility(
+            hw_justo_cpu, model_3b, {"ctx_size": 4096, "use_gpu": False}
+        )
+        self.assertEqual(ev_justo["tier"], "justo")
+
+        ev_problemas = local_hardware.evaluate_model_compatibility(
+            hw_justo_cpu, model_3b, {"ctx_size": 32768, "use_gpu": True}
+        )
+        self.assertEqual(ev_problemas["tier"], "problemas")
+        self.assertTrue(len(ev_problemas["risks"]) >= 1)
+
+        hw_low_ram = {
+            "cpu_physical_cores": 2,
+            "cpu_logical_cores": 4,
+            "ram_available_gb": 2.2,
+            "usable_ram_for_ai_gb": 0.7,
+            "has_dedicated_gpu": False,
+            "vram_total_mb": 0,
+            "safe_vram_assignable_mb": 0,
+            "vulkan_available": False,
+        }
+        ev_def = local_hardware.evaluate_model_compatibility(
+            hw_low_ram, model_3b, {"ctx_size": 4096, "use_gpu": False}
+        )
+        self.assertEqual(ev_def["tier"], "deficiente")
+        self.assertEqual(ev_def["severity"], "danger")
+
+    def test_offline_bundle_extraction_and_resumable_range_download(self):
+        tmp_dir = tempfile.mkdtemp(prefix="javier_bundle_test_")
+        self.addCleanup(lambda: shutil.rmtree(tmp_dir, ignore_errors=True))
+
+        bundles_dir = os.path.join(tmp_dir, "bundles")
+        bin_dir = os.path.join(tmp_dir, "bin")
+        models_dir = os.path.join(tmp_dir, "models")
+        os.makedirs(bundles_dir, exist_ok=True)
+        os.makedirs(bin_dir, exist_ok=True)
+        os.makedirs(models_dir, exist_ok=True)
+
+        # Paquete offline de motor y modelo
+        rt_zip = os.path.join(bundles_dir, "llama-b9000-bin-win-cpu-x64.zip")
+        with zipfile.ZipFile(rt_zip, "w") as zf:
+            zf.writestr("llama-server.exe", b"MZ" + b"\x00" * (2 * 1024 * 1024))
+
+        mdl_zip = os.path.join(bundles_dir, "qwen2.5-3b-instruct-q4_k_m.gguf.zip")
+        gguf_src = os.path.join(tmp_dir, "src.gguf")
+        self._build_synthetic_gguf_v3(gguf_src)
+        with zipfile.ZipFile(mdl_zip, "w") as zf:
+            zf.write(gguf_src, arcname="qwen2.5-3b-instruct-q4_k_m.gguf")
+
+        mgr = ai_local.LocalLLMManager()
+        with (
+            patch.object(ai_local, "get_ai_bundles_dir", return_value=bundles_dir),
+            patch.object(ai_local, "get_bundled_ai_assets_dir", return_value=bundles_dir),
+            patch.object(ai_local, "get_ai_bin_dir", return_value=bin_dir),
+            patch.object(ai_local, "get_ai_models_dir", return_value=models_dir),
+            patch.object(ai_local, "get_llama_server_path", return_value=os.path.join(bin_dir, "llama-server.exe")),
+            patch.object(ai_local.urllib.request, "urlopen", side_effect=AssertionError("No debe usar red con bundles")),
+        ):
+            res = mgr.start_prepare_async("qwen2.5-3b")
+            self.assertTrue(res["ok"])
+            mgr._download_thread.join(timeout=5.0)
+
+        self.assertTrue(os.path.isfile(os.path.join(bin_dir, "llama-server.exe")))
+        self.assertTrue(os.path.isfile(os.path.join(models_dir, "qwen2.5-3b-instruct-q4_k_m.gguf")))
+
+        # Descarga reanudable HTTP Range 206
+        dest_range = os.path.join(tmp_dir, "range_test.gguf")
+        with open(dest_range + ".part", "wb") as f:
+            f.write(b"GGUF")
+
+        captured_headers = []
+
+        def fake_urlopen_range(req, timeout=60):
+            captured_headers.append(dict(req.header_items()))
+            return _FakeHTTPResponse(
+                b"REST_OF_MODEL",
+                status=206,
+                headers={"Content-Length": "13", "Content-Range": "bytes 4-16/17"},
+            )
+
+        with patch.object(ai_local.urllib.request, "urlopen", side_effect=fake_urlopen_range):
+            mgr._download_file_with_cancel(
+                "https://huggingface.co/test/resolve/main/m.gguf",
+                dest_range,
+                "Test Range",
+                min_bytes=10,
+                allow_resume=True,
+            )
+        self.assertTrue(any(k.lower() == "range" and v == "bytes=4-" for k, v in captured_headers[0].items()))
+        with open(dest_range, "rb") as f:
+            self.assertEqual(f.read(), b"GGUFREST_OF_MODEL")
+
+    def test_custom_models_import_url_validation_and_runtime_flags(self):
+        tmp_dir = tempfile.mkdtemp(prefix="javier_custom_mdl_")
+        self.addCleanup(lambda: shutil.rmtree(tmp_dir, ignore_errors=True))
+        models_dir = os.path.join(tmp_dir, "models")
+        bin_dir = os.path.join(tmp_dir, "bin")
+        os.makedirs(models_dir, exist_ok=True)
+        os.makedirs(bin_dir, exist_ok=True)
+
+        fake_bin = os.path.join(bin_dir, "llama-server.exe")
+        with open(fake_bin, "wb") as f:
+            f.write(b"MZ" + b"\x00" * (2 * 1024 * 1024))
+
+        src_gguf = os.path.join(tmp_dir, "Mi_Modelo_Propio.gguf")
+        self._build_synthetic_gguf_v3(src_gguf, arch="llama", name="CustomLlama", ctx=8192, blocks=24)
+
+        mgr = ai_local.LocalLLMManager()
+        with (
+            patch.object(ai_local, "get_ai_models_dir", return_value=models_dir),
+            patch.object(ai_local, "get_ai_bin_dir", return_value=bin_dir),
+            patch.object(ai_local, "get_llama_server_path", return_value=fake_bin),
+            patch.object(ai_local, "get_log_dir", return_value=tmp_dir),
+        ):
+            ok_imp, _, custom_id = mgr.import_local_file(src_gguf)
+            self.assertTrue(ok_imp)
+            self.assertTrue(custom_id.startswith("custom:"))
+            self.assertTrue(mgr.is_model_installed(custom_id))
+
+            # Rechaza URL de origen no permitido o HTTP inseguro
+            bad_url_res = mgr.start_custom_url_download_async("http://evil.example/model.gguf")
+            self.assertFalse(bad_url_res["ok"])
+            bad_host_res = mgr.start_custom_url_download_async("https://evil.example/model.gguf")
+            self.assertFalse(bad_host_res["ok"])
+
+            # Verifica flags de contexto, hilos y modo Solo CPU (GGML_DISABLE_VULKAN=1)
+            fake_proc = MagicMock()
+            fake_proc.poll.return_value = None
+            with (
+                patch.object(ai_local.subprocess, "Popen", return_value=fake_proc) as mock_popen,
+                patch.object(ai_local.urllib.request, "urlopen", return_value=_FakeHTTPResponse(b"ok", status=200)),
+            ):
+                mgr.ensure_running(
+                    custom_id,
+                    idle_timeout_min=5,
+                    model_config={"ctx_size": 8192, "use_gpu": False, "threads": 4},
+                )
+            cmd = mock_popen.call_args.args[0]
+            env = mock_popen.call_args.kwargs.get("env", {})
+            self.assertIn("-c", cmd)
+            self.assertEqual(cmd[cmd.index("-c") + 1], "8192")
+            self.assertEqual(cmd[cmd.index("-t") + 1], "4")
+            self.assertEqual(cmd[cmd.index("-ngl") + 1], "0")
+            self.assertEqual(env.get("GGML_DISABLE_VULKAN"), "1")
+            mgr.unload()
+
+            # Eliminación limpia de modelo personalizado
+            ok_del, _ = mgr.delete_model(custom_id)
+            self.assertTrue(ok_del)
+            self.assertFalse(mgr.is_model_installed(custom_id))
+
+        # Selección de Vulkan cuando prefer_gpu=True y fallback web sin API GitHub
+        vulkan_payload = {
+            "assets": [
+                {
+                    "name": "llama-b8000-bin-win-cpu-x64.zip",
+                    "browser_download_url": "https://github.com/ggml-org/llama.cpp/releases/download/b8000/llama-b8000-bin-win-cpu-x64.zip",
+                },
+                {
+                    "name": "llama-b8000-bin-win-vulkan-x64.zip",
+                    "browser_download_url": "https://github.com/ggml-org/llama.cpp/releases/download/b8000/llama-b8000-bin-win-vulkan-x64.zip",
+                },
+            ]
+        }
+        vk_url, _ = ai_local._extract_llama_release(vulkan_payload, prefer_gpu=True)
+        self.assertTrue(vk_url.endswith("llama-b8000-bin-win-vulkan-x64.zip"))
+
+    def test_desktop_models_ui_and_no_local_paths_leaked_in_web_api(self):
+        tmp_dir = tempfile.mkdtemp(prefix="javier_ui_models_")
+        self.addCleanup(lambda: shutil.rmtree(tmp_dir, ignore_errors=True))
+        tmp_cfg = os.path.join(tmp_dir, "settings.json")
+        password = "clave-ui-models-v1"
+        cfg_data = {
+            "seguridad": {
+                "token_hash": generate_password_hash(password, method="scrypt"),
+                "secret_key": "secret-ui-models-test",
+            },
+            "servidor": {"host": "127.0.0.1", "puerto": 5001},
+            "asistente": {"activo": True, "modo": "local", "modelo_local": "qwen2.5-3b"},
+            "ui": {"theme": "dark"},
+        }
+        with open(tmp_cfg, "w", encoding="utf-8") as f:
+            json.dump(cfg_data, f)
+
+        orig = (main.RUTA_CONFIG, main.RUTA_EJEMPLO, main.config, main._config_mtime, main.app.secret_key, main.app.config.get("TESTING", False))
+        try:
+            main.RUTA_CONFIG = tmp_cfg
+            main.RUTA_EJEMPLO = tmp_cfg
+            main.config = json.loads(json.dumps(cfg_data))
+            main._config_mtime = os.path.getmtime(tmp_cfg)
+            main.app.secret_key = cfg_data["seguridad"]["secret_key"]
+            main.app.config["TESTING"] = True
+            client = main.app.test_client()
+
+            with patch.dict(os.environ, {"JAVIER_EDITION": "ai"}):
+                r_login = client.get("/login")
+                m = re.search(r'name=["\']csrf_token["\'][^>]*value=["\']([^"\']+)["\']', r_login.get_data(as_text=True))
+                client.post("/login", data={"password": password, "csrf_token": m.group(1)})
+
+                # Web API nunca expone rutas locales del disco
+                st_web = client.get("/api/asistente/estado").get_json()["asistente"]
+                self.assertNotIn("models_dir", st_web["local"])
+                self.assertNotIn("runtime_dir", st_web["local"])
+                for item in st_web["local"]["catalog"]:
+                    self.assertNotIn("file_path", item)
+
+                # Desktop HTML incluye pestaña Modelos IA y modal de configuración sin paréntesis en botones
+                desk_ai = client.get(f"/desktop?k={main.DESKTOP_UI_TOKEN}").get_data(as_text=True)
+                self.assertIn('id="panel-models"', desk_ai)
+                self.assertIn('id="model-config-modal"', desk_ai)
+                for btn_inner in re.findall(r"<button\b[^>]*>(.*?)</button>", desk_ai, re.S):
+                    plain = re.sub(r"<[^>]+>", " ", btn_inner).strip()
+                    self.assertNotRegex(plain, r"\([^)]+\)", msg=f"Botón con paréntesis: {plain}")
+
+            with patch.dict(os.environ, {"JAVIER_EDITION": "standard"}):
+                desk_std = client.get(f"/desktop?k={main.DESKTOP_UI_TOKEN}").get_data(as_text=True)
+                self.assertNotIn('id="panel-models"', desk_std)
+                self.assertNotIn('id="model-config-modal"', desk_std)
+        finally:
+            main.RUTA_CONFIG, main.RUTA_EJEMPLO, main.config, main._config_mtime, main.app.secret_key, main.app.config["TESTING"] = orig
+
+
 if __name__ == "__main__":
     unittest.main()

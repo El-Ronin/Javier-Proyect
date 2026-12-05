@@ -13,10 +13,11 @@ import threading
 import time
 import urllib.request
 import urllib.error
+import webbrowser
 
 import psutil
 
-from runtime_paths import ensure_settings_file
+from runtime_paths import DEFAULT_SERVER_HOST, DEFAULT_SERVER_PORT, ensure_settings_file
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 VENV_SCRIPTS = os.path.join(BASE_DIR, "venv", "Scripts")
@@ -96,10 +97,10 @@ def leer_puerto_configurado():
             with open(ruta, "r", encoding="utf-8") as f:
                 datos = json.load(f)
             servidor = datos.get("servidor", {})
-            return servidor.get("host", "0.0.0.0"), int(servidor.get("puerto", 5001))
+            return servidor.get("host", DEFAULT_SERVER_HOST), int(servidor.get("puerto", DEFAULT_SERVER_PORT))
         except Exception:
             pass
-    return "0.0.0.0", 5001
+    return DEFAULT_SERVER_HOST, DEFAULT_SERVER_PORT
 
 
 def obtener_ip_local():
@@ -666,6 +667,14 @@ def cmd_logs(lineas=30):
     return 0
 
 
+def cmd_open():
+    _, puerto = leer_puerto_configurado()
+    url = f"http://127.0.0.1:{puerto}"
+    webbrowser.open(url)
+    print(f"[INFO] Abriendo panel web en {url}")
+    return 0
+
+
 def main():
     comando = sys.argv[1].lower() if len(sys.argv) > 1 else "status"
     comandos = {
@@ -675,6 +684,7 @@ def main():
         "restart": cmd_restart,
         "status": cmd_status,
         "logs": cmd_logs,
+        "open": cmd_open,
         "install-startup": cmd_install_startup,
         "uninstall-startup": cmd_uninstall_startup,
     }
