@@ -612,14 +612,7 @@ class DesktopJSAPI:
     def save_assistant_config(self, cfg: dict) -> dict:
         if not javier_server.asistente_disponible():
             return {"ok": False, "message": "Asistente IA no incluido en esta edición."}
-        prev = javier_server.obtener_config_asistente()
-        saved = javier_server.actualizar_config_asistente(cfg if isinstance(cfg, dict) else {})
-        if (
-            not saved.get("activo")
-            or saved.get("modo") != "local"
-            or saved.get("modelo_local") != prev.get("modelo_local")
-        ):
-            javier_server.assistant_manager.local_llm.unload()
+        saved = javier_server._aplicar_cambio_config_asistente(cfg if isinstance(cfg, dict) else {})
         return {
             "ok": True,
             "assistant": javier_server.assistant_manager.get_public_status(saved),
@@ -654,7 +647,11 @@ class DesktopJSAPI:
             return {"ok": False, "message": "Asistente IA no incluido en esta edición."}
         key = (api_key or "").strip()
         if not key:
-            key = javier_server.obtener_config_asistente().get("api_key", "")
+            cfg = javier_server.obtener_config_asistente()
+            prov_eff = (provider or cfg.get("proveedor_api") or "gemini").strip().lower()
+            key = (cfg.get("api_keys") or {}).get(prov_eff, "") or (
+                cfg.get("api_key", "") if prov_eff == cfg.get("proveedor_api") else ""
+            )
         return javier_server.assistant_manager.test_api_connection(provider, key, model)
 
     def fetch_assistant_models(self, provider: str, api_key: str = "") -> dict:
@@ -662,11 +659,17 @@ class DesktopJSAPI:
             return {"ok": False, "models": [], "message": "Asistente IA no incluido en esta edición."}
         key = (api_key or "").strip()
         if not key:
-            key = javier_server.obtener_config_asistente().get("api_key", "")
+            cfg = javier_server.obtener_config_asistente()
+            prov_eff = (provider or cfg.get("proveedor_api") or "gemini").strip().lower()
+            key = (cfg.get("api_keys") or {}).get(prov_eff, "") or (
+                cfg.get("api_key", "") if prov_eff == cfg.get("proveedor_api") else ""
+            )
         return javier_server.assistant_manager.fetch_provider_models(provider, key)
 
     def get_visual_settings(self) -> dict:
-        return javier_server.obtener_ajustes_visuales()
+        res = dict(javier_server.obtener_ajustes_visuales())
+        res["config_path"] = os.path.abspath(get_config_file())
+        return res
 
     def save_visual_settings(self, payload: dict) -> dict:
         res = javier_server.actualizar_ajustes_visuales(

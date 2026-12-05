@@ -150,7 +150,7 @@ DEFAULT_SETTINGS_TEMPLATE: dict = {
         "modelo_local": "qwen2.5-3b",
         "inactividad_min": 5,
         "proveedor_api": "gemini",
-        "modelo_api": "gemini-4-hydrogen",
+        "modelo_api": "gemini-3.8-flash",
         "api_key": "",
         "max_archivo_mb": 100,
     },

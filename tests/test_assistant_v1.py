@@ -9,10 +9,12 @@ import os
 import re
 import shutil
 import sys
+import tarfile
 import tempfile
 import time
 import unittest
 from unittest.mock import MagicMock, patch
+import urllib.error
 import zipfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -238,6 +240,82 @@ class LocalEngineTests(unittest.TestCase):
         self.assertTrue(os.path.isfile(exe_path))
         self.assertTrue(os.path.isfile(os.path.join(out_dir, "ggml.dll")))
 
+    def test_extract_llama_release_list_skips_missing_and_supports_tar_gz_and_vulkan(self):
+        releases_payload = [
+            {
+                "tag_name": "b7002",
+                "draft": False,
+                "prerelease": False,
+                "assets": [
+                    {
+                        "name": "llama-b7002-bin-ubuntu-x64.tar.gz",
+                        "browser_download_url": "https://github.com/ggml-org/llama.cpp/releases/download/b7002/llama-b7002-bin-ubuntu-x64.tar.gz",
+                    },
+                    {
+                        "name": "cudart-llama-bin-win-cuda-12.4-x64.zip",
+                        "browser_download_url": "https://github.com/ggml-org/llama.cpp/releases/download/b7002/cudart-llama-bin-win-cuda-12.4-x64.zip",
+                    },
+                ],
+            },
+            {
+                "tag_name": "b7001",
+                "draft": False,
+                "prerelease": False,
+                "assets": [
+                    {
+                        "name": "llama-b7001-bin-win-vulkan-x64.tar.gz",
+                        "browser_download_url": "https://github.com/ggml-org/llama.cpp/releases/download/b7001/llama-b7001-bin-win-vulkan-x64.tar.gz",
+                    }
+                ],
+            },
+        ]
+        url, _ = ai_local._extract_llama_release(releases_payload)
+        self.assertTrue(url.endswith("llama-b7001-bin-win-vulkan-x64.tar.gz"))
+
+        priority_payload = {
+            "assets": [
+                {
+                    "name": "llama-b7003-bin-win-vulkan-x64.zip",
+                    "browser_download_url": "https://github.com/ggml-org/llama.cpp/releases/download/b7003/llama-b7003-bin-win-vulkan-x64.zip",
+                },
+                {
+                    "name": "llama-b7003-bin-win-cpu-x64.zip",
+                    "browser_download_url": "https://github.com/ggml-org/llama.cpp/releases/download/b7003/llama-b7003-bin-win-cpu-x64.zip",
+                },
+            ]
+        }
+        prio_url, _ = ai_local._extract_llama_release(priority_payload)
+        self.assertTrue(prio_url.endswith("llama-b7003-bin-win-cpu-x64.zip"))
+
+    def test_safe_extract_llama_archive_tar_gz_and_rejects_tar_slip(self):
+        tmp_dir = tempfile.mkdtemp(prefix="javier_tar_test_")
+        self.addCleanup(lambda: shutil.rmtree(tmp_dir, ignore_errors=True))
+
+        bad_tar = os.path.join(tmp_dir, "bad.tar.gz")
+        with tarfile.open(bad_tar, "w:gz") as tf:
+            info = tarfile.TarInfo("../evil.exe")
+            data = b"MZevil"
+            info.size = len(data)
+            tf.addfile(info, io.BytesIO(data))
+
+        with self.assertRaises(ValueError):
+            ai_local._safe_extract_llama_archive(bad_tar, os.path.join(tmp_dir, "out_bad"))
+
+        good_tar = os.path.join(tmp_dir, "good.tar.gz")
+        with tarfile.open(good_tar, "w:gz") as tf:
+            for arc_name, payload in (
+                ("build/llama-server.exe", b"MZ" + b"\x00" * 64),
+                ("build/ggml.dll", b"MZ" + b"\x00" * 32),
+            ):
+                ti = tarfile.TarInfo(arc_name)
+                ti.size = len(payload)
+                tf.addfile(ti, io.BytesIO(payload))
+
+        out_dir = os.path.join(tmp_dir, "out_good")
+        exe_path = ai_local._safe_extract_llama_archive(good_tar, out_dir)
+        self.assertTrue(os.path.isfile(exe_path))
+        self.assertTrue(os.path.isfile(os.path.join(out_dir, "ggml.dll")))
+
     def test_local_manager_starts_on_demand_and_unloads(self):
         tmp_dir = tempfile.mkdtemp(prefix="javier_llm_test_")
         self.addCleanup(lambda: shutil.rmtree(tmp_dir, ignore_errors=True))
@@ -379,6 +457,135 @@ class AssistantOrchestratorTests(unittest.TestCase):
             existing_key="AIzaPreservedKey",
         )
         self.assertEqual(cfg_cleared["api_key"], "")
+
+    def test_gemini_fallback_to_generate_content_and_retry_503(self):
+        mgr = assistant.AssistantManager()
+        cfg = {
+            "activo": True,
+            "modo": "api",
+            "proveedor_api": "gemini",
+            "modelo_api": "gemini-2.5-flash",
+            "api_key": "AIzaFakeFallbackKey",
+        }
+
+        http_404 = urllib.error.HTTPError(
+            assistant.GEMINI_INTERACTIONS_URL,
+            404,
+            "Not Found",
+            {},
+            io.BytesIO(b'{"error": {"message": "Model not supported on interactions"}}'),
+        )
+        gc_responses = [
+            {
+                "candidates": [
+                    {
+                        "content": {
+                            "role": "model",
+                            "parts": [
+                                {"functionCall": {"name": "estado_sistema", "args": {}}},
+                            ],
+                        }
+                    }
+                ]
+            },
+            {
+                "candidates": [
+                    {
+                        "content": {
+                            "role": "model",
+                            "parts": [{"text": "CPU al 15% y RAM al 40%."}],
+                        }
+                    }
+                ]
+            },
+        ]
+
+        with (
+            patch.object(assistant, "_gemini_post", side_effect=http_404),
+            patch.object(assistant, "_gemini_generate_content_post", side_effect=gc_responses) as mock_gc,
+            patch.object(assistant, "obtener_estado_sistema", return_value=(True, {"cpu_percent": 15, "ram_percent": 40})),
+        ):
+            res = mgr.chat("sid_fb", "estado del sistema", cfg)
+
+        self.assertEqual(res["status"], "ok")
+        self.assertIn("CPU al 15%", res["reply"])
+        self.assertEqual(mock_gc.call_count, 2)
+
+        # Gemma sin systemInstruction/tools: 400 en primer intento y éxito al incrustar prompt
+        http_400_tools = urllib.error.HTTPError(
+            "https://generativelanguage.googleapis.com/v1beta/models/gemma-3-27b-it:generateContent",
+            400,
+            "Bad Request",
+            {},
+            io.BytesIO(b'{"error": {"message": "Developer instruction is not enabled"}}'),
+        )
+        gemma_calls = []
+
+        def fake_gc_gemma(api_key, model, body, timeout=45):
+            gemma_calls.append(body)
+            if len(gemma_calls) == 1:
+                raise http_400_tools
+            return {"candidates": [{"content": {"parts": [{"text": "Hola desde Gemma."}]}}]}
+
+        with (
+            patch.object(assistant, "_gemini_post", side_effect=urllib.error.HTTPError(
+                assistant.GEMINI_INTERACTIONS_URL, 400, "Bad", {}, io.BytesIO(b"{}")
+            )),
+            patch.object(assistant, "_gemini_generate_content_post", side_effect=fake_gc_gemma),
+        ):
+            res_gemma = mgr.chat(
+                "sid_gemma",
+                "hola",
+                {**cfg, "modelo_api": "gemma-3-27b-it"},
+            )
+        self.assertEqual(res_gemma["status"], "ok")
+        self.assertIn("Gemma", res_gemma["reply"])
+        self.assertNotIn("systemInstruction", gemma_calls[1])
+
+        # Reintento automático ante 503 en Interactions API
+        http_503 = urllib.error.HTTPError(
+            assistant.GEMINI_INTERACTIONS_URL,
+            503,
+            "Unavailable",
+            {},
+            io.BytesIO(b'{"error": {"message": "high demand"}}'),
+        )
+        ok_resp = {
+            "id": "int_ok",
+            "steps": [{"type": "model_output", "content": [{"type": "text", "text": "Todo bien"}]}],
+        }
+        with (
+            patch.object(assistant.time, "sleep"),
+            patch.object(assistant, "_gemini_post", side_effect=[http_503, ok_resp]) as mock_gp,
+        ):
+            res_retry = mgr.chat("sid_503", "hola", cfg)
+        self.assertEqual(res_retry["status"], "ok")
+        self.assertEqual(res_retry["reply"], "Todo bien")
+        self.assertEqual(mock_gp.call_count, 2)
+
+    def test_gemini_fetch_models_filters_non_chat_and_sorts_newest(self):
+        mgr = assistant.AssistantManager()
+        payload = {
+            "models": [
+                {"name": "models/gemini-2.0-flash", "supportedGenerationMethods": ["generateContent"]},
+                {"name": "models/gemini-3.1-flash-image", "supportedGenerationMethods": ["generateContent"]},
+                {"name": "models/gemini-3.8-live", "supportedGenerationMethods": ["generateContent"]},
+                {"name": "models/gemini-robotics-er", "supportedGenerationMethods": ["generateContent"]},
+                {"name": "models/gemini-3.8-flash", "supportedGenerationMethods": ["generateContent"]},
+                {"name": "models/gemma-4-31b-it", "supportedGenerationMethods": ["generateContent"]},
+            ]
+        }
+        with patch.object(assistant.urllib.request, "urlopen", return_value=_FakeHTTPResponse(payload)):
+            res = mgr.fetch_provider_models("gemini", "AIzaTestFetch")
+        self.assertTrue(res["ok"])
+        ids = [m["id"] for m in res["models"]]
+        self.assertIn("gemini-3.8-flash", ids)
+        self.assertIn("gemma-4-31b-it", ids)
+        self.assertIn("gemini-2.0-flash", ids)
+        self.assertNotIn("gemini-3.1-flash-image", ids)
+        self.assertNotIn("gemini-3.8-live", ids)
+        self.assertNotIn("gemini-robotics-er", ids)
+        self.assertLess(ids.index("gemini-2.0-flash"), ids.index("gemma-4-31b-it"))
 
 
 class FlaskAssistantRoutesTests(unittest.TestCase):
@@ -1080,6 +1287,248 @@ class PreReleaseHardeningTests(unittest.TestCase):
             res3 = main.actualizar_ajustes_visuales({"clear_tunnel_token": True})
             self.assertTrue(res3["ok"])
             self.assertFalse(res3["settings"]["has_tunnel_token"])
+
+    def test_web_settings_and_remote_assistant_endpoints(self):
+        with patch.dict(os.environ, {"JAVIER_EDITION": "ai"}):
+            self.assertEqual(self.client.get("/api/ajustes").status_code, 401)
+            self.assertEqual(self.client.post("/api/asistente/config", json={"modo": "api"}).status_code, 401)
+            self.assertEqual(self.client.post("/api/asistente/modelos/descargar").status_code, 401)
+
+            csrf = self._auth_csrf()
+
+            # UI web rediseñada e ingreso a ajustes desde la página
+            idx_html = self.client.get("/").get_data(as_text=True)
+            for marker in (
+                'id="btn-settings"',
+                'id="web-settings-modal"',
+                'id="settings-panel-assistant"',
+                'id="btn-chat-settings"',
+                'id="btn-chat-expand"',
+                'id="chat-setup-banner"',
+            ):
+                self.assertIn(marker, idx_html)
+
+            # Sin CSRF -> 403 en nuevos POST
+            for ep in (
+                "/api/asistente/config",
+                "/api/asistente/modelos/descargar",
+                "/api/asistente/modelos/cancelar",
+                "/api/asistente/modelos/eliminar",
+                "/api/asistente/api/probar",
+                "/api/asistente/api/modelos",
+                "/api/ajustes",
+            ):
+                r_no_csrf = self.client.post(ep, json={})
+                self.assertEqual(r_no_csrf.status_code, 403)
+
+            # Guardar clave separada para Groq sin borrar clave de Gemini
+            r_groq = self.client.post(
+                "/api/asistente/config",
+                json={"proveedor_api": "groq", "api_key": "gsk_SecretGroq123"},
+                headers={"X-CSRF-Token": csrf},
+            )
+            self.assertEqual(r_groq.status_code, 200)
+            self.assertNotIn("gsk_SecretGroq123", r_groq.get_data(as_text=True))
+
+            # Cambiar a Gemini preserva su clave original y no arrastra la de Groq
+            r_gem = self.client.post(
+                "/api/asistente/config",
+                json={"proveedor_api": "gemini"},
+                headers={"X-CSRF-Token": csrf},
+            )
+            self.assertEqual(r_gem.status_code, 200)
+            asst_pub = r_gem.get_json()["asistente"]
+            prov_map = {p["id"]: p for p in asst_pub["providers"]}
+            self.assertTrue(prov_map["gemini"]["has_key"])
+            self.assertTrue(prov_map["groq"]["has_key"])
+            self.assertNotIn("AIzaHardeningTest", json.dumps(asst_pub))
+            self.assertNotIn("gsk_SecretGroq123", json.dumps(asst_pub))
+
+            # Probar y listar modelos vía API web
+            with patch.object(
+                main.assistant_manager,
+                "test_api_connection",
+                return_value={"ok": True, "message": "Conexión verificada"},
+            ):
+                r_test = self.client.post(
+                    "/api/asistente/api/probar",
+                    json={"proveedor_api": "gemini", "modelo_api": "gemini-3.8-flash"},
+                    headers={"X-CSRF-Token": csrf},
+                )
+                self.assertEqual(r_test.status_code, 200)
+                self.assertTrue(r_test.get_json()["ok"])
+
+            with patch.object(
+                main.assistant_manager,
+                "fetch_provider_models",
+                return_value={"ok": True, "live": True, "models": [{"id": "gemini-3.8-flash", "name": "Gemini 3.8 Flash"}], "default_model": "gemini-3.8-flash", "message": "OK"},
+            ):
+                r_mods = self.client.post(
+                    "/api/asistente/api/modelos",
+                    json={"proveedor_api": "gemini"},
+                    headers={"X-CSRF-Token": csrf},
+                )
+                self.assertEqual(r_mods.status_code, 200)
+                self.assertTrue(r_mods.get_json()["live"])
+
+            # Descarga, cancelación y eliminación remota de modelo local
+            with (
+                patch.object(main.assistant_manager.local_llm, "start_prepare_async", return_value={"ok": True, "message": "Iniciada"}) as mock_dl,
+                patch.object(main.assistant_manager.local_llm, "cancel_download", return_value={"ok": True, "message": "Cancelada"}) as mock_can,
+                patch.object(main.assistant_manager.local_llm, "delete_model", return_value=(True, "Eliminado")) as mock_del,
+            ):
+                self.assertEqual(
+                    self.client.post(
+                        "/api/asistente/modelos/descargar",
+                        json={"modelo_local": "llama-3.2-1b"},
+                        headers={"X-CSRF-Token": csrf},
+                    ).status_code,
+                    200,
+                )
+                mock_dl.assert_called_once_with("llama-3.2-1b")
+                self.assertEqual(
+                    self.client.post("/api/asistente/modelos/cancelar", headers={"X-CSRF-Token": csrf}).status_code,
+                    200,
+                )
+                mock_can.assert_called_once()
+                self.assertEqual(
+                    self.client.post(
+                        "/api/asistente/modelos/eliminar",
+                        json={"modelo_local": "llama-3.2-1b"},
+                        headers={"X-CSRF-Token": csrf},
+                    ).status_code,
+                    200,
+                )
+                mock_del.assert_called_once_with("llama-3.2-1b")
+
+            # Ajustes generales y validación de contraseña actual
+            r_aj = self.client.get("/api/ajustes")
+            self.assertEqual(r_aj.status_code, 200)
+            self.assertNotIn("token_hash", r_aj.get_data(as_text=True))
+
+            r_bad_pwd = self.client.post(
+                "/api/ajustes",
+                json={"current_password": "incorrecta", "new_password": "nueva-clave-123"},
+                headers={"X-CSRF-Token": csrf},
+            )
+            self.assertEqual(r_bad_pwd.status_code, 400)
+
+            r_ok_pwd = self.client.post(
+                "/api/ajustes",
+                json={"current_password": self._password, "new_password": "nueva-clave-123"},
+                headers={"X-CSRF-Token": csrf},
+            )
+            self.assertEqual(r_ok_pwd.status_code, 200)
+            self.assertTrue(r_ok_pwd.get_json()["relogin_required"])
+
+        # Edición estándar mantiene oculto el panel de IA y devuelve 404 en rutas IA
+        with patch.dict(os.environ, {"JAVIER_EDITION": "standard"}):
+            self._password = "nueva-clave-123"
+            csrf_std = self._auth_csrf()
+            std_html = self.client.get("/").get_data(as_text=True)
+            self.assertIn('id="btn-settings"', std_html)
+            self.assertIn('id="web-settings-modal"', std_html)
+            self.assertNotIn('id="settings-panel-assistant"', std_html)
+            self.assertEqual(
+                self.client.post(
+                    "/api/asistente/config",
+                    json={"activo": True},
+                    headers={"X-CSRF-Token": csrf_std},
+                ).status_code,
+                404,
+            )
+
+    def test_persistent_api_memory_and_clean_redesigned_ui(self):
+        with patch.dict(os.environ, {"JAVIER_EDITION": "ai"}):
+            csrf = self._auth_csrf()
+
+            # Guardar modelo y clave para Gemini, luego para Groq, luego para OpenRouter
+            r1 = self.client.post(
+                "/api/asistente/config",
+                json={
+                    "modo": "api",
+                    "proveedor_api": "gemini",
+                    "modelo_api": "gemini-3.5-flash-lite",
+                    "api_key": "AIzaMemoryTest",
+                },
+                headers={"X-CSRF-Token": csrf},
+            )
+            self.assertEqual(r1.status_code, 200)
+
+            r2 = self.client.post(
+                "/api/asistente/config",
+                json={
+                    "modo": "api",
+                    "proveedor_api": "groq",
+                    "modelo_api": "llama-3.1-8b-instant",
+                    "api_key": "gsk_MemoryGroq",
+                },
+                headers={"X-CSRF-Token": csrf},
+            )
+            self.assertEqual(r2.status_code, 200)
+
+            r3 = self.client.post(
+                "/api/asistente/config",
+                json={
+                    "modo": "api",
+                    "proveedor_api": "openrouter",
+                    "modelo_api": "qwen/qwen3-4b:free",
+                    "api_key": "sk-or-MemoryOR",
+                },
+                headers={"X-CSRF-Token": csrf},
+            )
+            self.assertEqual(r3.status_code, 200)
+
+            # Cambiar de vuelta a Gemini sin enviar key ni modelo restaura ambos automáticamente
+            r_back_gem = self.client.post(
+                "/api/asistente/config",
+                json={"proveedor_api": "gemini"},
+                headers={"X-CSRF-Token": csrf},
+            )
+            self.assertEqual(r_back_gem.status_code, 200)
+            asst_gem = r_back_gem.get_json()["asistente"]
+            self.assertEqual(asst_gem["proveedor_api"], "gemini")
+            self.assertEqual(asst_gem["modelo_api"], "gemini-3.5-flash-lite")
+            self.assertTrue(asst_gem["has_api_key"])
+            self.assertEqual(set(asst_gem["saved_providers"]), {"gemini", "groq", "openrouter"})
+            prov_map = {p["id"]: p for p in asst_gem["providers"]}
+            self.assertEqual(prov_map["gemini"]["saved_model"], "gemini-3.5-flash-lite")
+            self.assertEqual(prov_map["groq"]["saved_model"], "llama-3.1-8b-instant")
+            self.assertEqual(prov_map["openrouter"]["saved_model"], "qwen/qwen3-4b:free")
+            self.assertNotIn("AIzaMemoryTest", json.dumps(asst_gem))
+            self.assertNotIn("gsk_MemoryGroq", json.dumps(asst_gem))
+            self.assertNotIn("sk-or-MemoryOR", json.dumps(asst_gem))
+
+            # Verificar HTML de escritorio: sin #btn-open-data, único botón Ajustes, settings path dentro del modal
+            desk_html = self.client.get(f"/desktop?k={main.DESKTOP_UI_TOKEN}").get_data(as_text=True)
+            self.assertNotIn('id="btn-open-data"', desk_html)
+            self.assertIn('id="btn-open-settings-modal"', desk_html)
+            self.assertIn('id="cfg-settings-path"', desk_html)
+            self.assertIn('id="asst-saved-apis-bar"', desk_html)
+            pos_modal = desk_html.find('id="settings-modal"')
+            pos_open_cfg = desk_html.find('id="btn-open-config"')
+            self.assertGreater(pos_open_cfg, pos_modal)
+
+            # Ningún <button> en desktop.html ni index.html tiene texto entre paréntesis
+            idx_html = self.client.get("/").get_data(as_text=True)
+            self.assertIn('id="web-saved-apis-bar"', idx_html)
+            self.assertIn('id="chat-engine-menu"', idx_html)
+            for label_html in (desk_html, idx_html):
+                for btn_inner in re.findall(r"<button\b[^>]*>(.*?)</button>", label_html, re.S):
+                    plain = re.sub(r"<[^>]+>", " ", btn_inner).strip()
+                    self.assertNotRegex(plain, r"\([^)]+\)", msg=f"Botón con paréntesis: {plain}")
+
+            # En /api/ajustes (web remota) NO se filtra ruta local del disco; en desktop JSAPI sí
+            aj_web = self.client.get("/api/ajustes").get_json()["ajustes"]
+            self.assertNotIn("config_path", aj_web)
+            import desktop_app
+            api = desktop_app.DesktopJSAPI(MagicMock())
+            self.assertIn("config_path", api.get_visual_settings())
+
+        with patch.dict(os.environ, {"JAVIER_EDITION": "standard"}):
+            std_html = self.client.get("/").get_data(as_text=True)
+            self.assertNotIn('id="web-saved-apis-bar"', std_html)
+            self.assertNotIn('id="chat-engine-menu"', std_html)
 
 
 if __name__ == "__main__":

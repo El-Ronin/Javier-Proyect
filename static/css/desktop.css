@@ -161,6 +161,17 @@ html, body {
     transition: background 0.2s var(--ease), color 0.2s var(--ease), border-color 0.2s var(--ease), transform 0.15s var(--ease);
 }
 
+.tb-btn svg {
+    width: 15px;
+    height: 15px;
+    stroke: currentColor;
+    fill: none;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    flex-shrink: 0;
+}
+
 .tb-btn:hover {
     background: var(--btn-sec-hover);
     color: var(--text);
@@ -178,12 +189,39 @@ html, body {
 }
 
 .theme-icon {
-    display: inline-block;
+    position: relative;
+    width: 15px;
+    height: 15px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     transition: transform 0.35s var(--ease);
 }
 
+.theme-icon .icon-sun,
+.theme-icon .icon-moon {
+    position: absolute;
+    inset: 0;
+    transition: transform 0.35s var(--ease), opacity 0.25s var(--ease);
+}
+
+.theme-icon .icon-moon {
+    opacity: 0;
+    transform: rotate(-80deg) scale(0.6);
+}
+
+[data-theme="light"] .theme-icon .icon-sun {
+    opacity: 0;
+    transform: rotate(80deg) scale(0.6);
+}
+
+[data-theme="light"] .theme-icon .icon-moon {
+    opacity: 1;
+    transform: rotate(0deg) scale(1);
+}
+
 .tb-btn:hover .theme-icon {
-    transform: rotate(22deg) scale(1.1);
+    transform: rotate(16deg) scale(1.08);
 }
 
 /* ---- Sliding-Pill Tabs ---- */
@@ -271,10 +309,10 @@ html, body {
 .card {
     background: var(--surface);
     border: 1px solid var(--border);
-    border-radius: 13px;
-    padding: 13px 14px;
-    box-shadow: var(--shadow);
-    transition: background 0.3s var(--ease), border-color 0.25s var(--ease), box-shadow 0.3s var(--ease);
+    border-radius: 14px;
+    padding: 14px 15px;
+    box-shadow: var(--shadow), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+    transition: background 0.3s var(--ease), border-color 0.25s var(--ease), box-shadow 0.3s var(--ease), transform 0.25s var(--ease);
 }
 
 .card:hover {
@@ -482,16 +520,25 @@ html, body {
 
 .btn {
     border: 1px solid transparent;
-    border-radius: 9px;
-    padding: 8px 13px;
+    border-radius: 10px;
+    padding: 8px 14px;
+    min-height: 35px;
     font-size: 0.8rem;
     font-weight: 700;
     cursor: pointer;
-    transition: background 0.2s var(--ease), color 0.2s var(--ease), border-color 0.2s var(--ease), transform 0.14s var(--ease), opacity 0.2s var(--ease);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    transition: background 0.2s var(--ease), color 0.2s var(--ease), border-color 0.2s var(--ease), transform 0.16s var(--ease), box-shadow 0.2s var(--ease), opacity 0.2s var(--ease);
+}
+
+.btn:hover:not(:disabled) {
+    transform: translateY(-1px);
 }
 
 .btn:active:not(:disabled) {
-    transform: scale(0.96);
+    transform: scale(0.97);
 }
 
 .btn:disabled {
@@ -631,15 +678,25 @@ html, body {
     left: 2px;
     width: 18px;
     height: 18px;
-    border-radius: 50%;
+    border-radius: 999px;
     background: var(--text-sec);
-    transition: transform 0.28s var(--ease), background 0.25s var(--ease);
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
+    transition: transform 0.28s cubic-bezier(0.34, 1.4, 0.64, 1), width 0.18s var(--ease), background 0.25s var(--ease);
     will-change: transform;
+}
+
+.switch:active .switch-thumb {
+    width: 22px;
 }
 
 .switch input:checked + .switch-track {
     background: var(--accent);
     border-color: var(--accent);
+    box-shadow: 0 0 12px var(--accent-soft);
+}
+
+.switch input:checked:active + .switch-track .switch-thumb {
+    transform: translateX(14px);
 }
 
 .switch input:checked + .switch-track .switch-thumb {
@@ -815,31 +872,128 @@ html, body {
 
 /* ---- Asistente J.A.V.I.E.R. Config (Avanzado) ---- */
 .asst-mode-pills {
+    position: relative;
     display: grid;
     grid-template-columns: 1fr 1fr;
-    gap: 6px;
+    gap: 4px;
     background: var(--surface-subtle);
     border: 1px solid var(--border);
     border-radius: 10px;
-    padding: 4px;
+    padding: 3px;
     margin: 10px 0 12px;
 }
 
+.asst-mode-slider {
+    position: absolute;
+    top: 3px;
+    left: 3px;
+    width: calc(50% - 3px);
+    height: calc(100% - 6px);
+    background: var(--accent);
+    border-radius: 7px;
+    transition: transform 0.28s var(--ease);
+    will-change: transform;
+}
+
+.asst-mode-slider.at-api {
+    transform: translateX(100%);
+}
+
 .asst-mode-pill {
+    position: relative;
+    z-index: 1;
     border: none;
     background: transparent;
     color: var(--text-sec);
-    font-size: 0.74rem;
+    font-size: 0.76rem;
     font-weight: 700;
     padding: 7px 8px;
     border-radius: 7px;
     cursor: pointer;
-    transition: background 0.2s var(--ease), color 0.2s var(--ease);
+    transition: color 0.22s var(--ease);
 }
 
 .asst-mode-pill.is-active {
-    background: var(--accent);
     color: var(--accent-on);
+}
+
+.saved-apis-wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.saved-apis-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.saved-api-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 10px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--surface-subtle);
+    color: var(--text-sec);
+    font-size: 0.73rem;
+    font-weight: 700;
+    cursor: pointer;
+    transition: border-color 0.2s var(--ease), background 0.2s var(--ease), color 0.2s var(--ease), transform 0.15s var(--ease);
+}
+
+.saved-api-pill:hover {
+    border-color: var(--accent);
+    color: var(--text);
+}
+
+.saved-api-pill:active {
+    transform: scale(0.96);
+}
+
+.saved-api-pill.is-active {
+    background: var(--accent-soft);
+    border-color: var(--accent);
+    color: var(--accent);
+}
+
+.saved-api-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--green);
+    flex-shrink: 0;
+}
+
+.saved-api-model {
+    font-family: "Consolas", monospace;
+    font-size: 0.67rem;
+    opacity: 0.8;
+    max-width: 115px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.cfg-path-field {
+    width: 100%;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 7px 10px;
+    color: var(--text-sec);
+    font-family: "Consolas", monospace;
+    font-size: 0.72rem;
+    outline: none;
+    user-select: text;
+}
+
+.cfg-path-actions {
+    display: flex;
+    justify-content: flex-end;
+    margin-top: 2px;
 }
 
 .asst-subpanel {

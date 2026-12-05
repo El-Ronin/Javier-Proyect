@@ -61,9 +61,7 @@ function showToast(msg) {
 function applyTheme(theme) {
     const clean = theme === "light" ? "light" : "dark";
     document.documentElement.setAttribute("data-theme", clean);
-    const icon = document.getElementById("theme-icon");
     const text = document.getElementById("theme-text");
-    if (icon) icon.textContent = clean === "light" ? "🌙" : "☀️";
     if (text) text.textContent = clean === "light" ? "Oscuro" : "Claro";
 }
 
@@ -116,6 +114,11 @@ async function openSettingsModal() {
     const maxMbInput = document.getElementById("cfg-max-mb");
     if (maxMbInput && res.max_archivo_mb !== undefined) {
         maxMbInput.value = String(res.max_archivo_mb);
+    }
+
+    const pathInput = document.getElementById("cfg-settings-path");
+    if (pathInput) {
+        pathInput.value = res.config_path || "config/settings.json";
     }
 
     modal.classList.add("is-open");
@@ -207,11 +210,56 @@ function renderState(s) {
 
 function setAssistantModeUI(mode) {
     currentAssistantMode = mode === "api" ? "api" : "local";
+    const slider = document.getElementById("asst-mode-slider");
+    if (slider) slider.classList.toggle("at-api", currentAssistantMode === "api");
     document.querySelectorAll(".asst-mode-pill").forEach((btn) => {
         btn.classList.toggle("is-active", btn.dataset.asstMode === currentAssistantMode);
     });
     document.getElementById("asst-local-panel").classList.toggle("is-hidden", currentAssistantMode !== "local");
     document.getElementById("asst-api-panel").classList.toggle("is-hidden", currentAssistantMode !== "api");
+}
+
+function renderSavedApisBar(asst, onSelectProvider) {
+    const wrap = document.getElementById("asst-saved-apis-wrap");
+    const bar = document.getElementById("asst-saved-apis-bar");
+    if (!wrap || !bar) return;
+
+    const saved = currentProviders.filter((p) => p.has_key);
+    if (saved.length === 0) {
+        wrap.classList.add("is-hidden");
+        bar.innerHTML = "";
+        return;
+    }
+
+    const activeProv = document.getElementById("asst-api-provider")?.value || asst?.proveedor_api || "";
+    bar.innerHTML = "";
+    saved.forEach((p) => {
+        const pill = document.createElement("button");
+        pill.type = "button";
+        pill.className = `saved-api-pill${p.id === activeProv ? " is-active" : ""}`;
+        pill.title = `${p.short_name || p.id} · ${p.saved_model || p.default_model}`;
+
+        const dot = document.createElement("span");
+        dot.className = "saved-api-dot";
+
+        const label = document.createElement("span");
+        label.textContent = p.short_name || p.id;
+
+        const mod = document.createElement("span");
+        mod.className = "saved-api-model";
+        mod.textContent = p.saved_model || p.default_model || "";
+
+        pill.appendChild(dot);
+        pill.appendChild(label);
+        pill.appendChild(mod);
+        pill.addEventListener("click", () => {
+            if (typeof onSelectProvider === "function") {
+                onSelectProvider(p);
+            }
+        });
+        bar.appendChild(pill);
+    });
+    wrap.classList.remove("is-hidden");
 }
 
 function updateApiModelVisibility() {
@@ -330,12 +378,16 @@ function renderAssistant(asst) {
     btnDel.disabled = Boolean(loc.downloading) || !isInstalled;
 
     const keyInput = document.getElementById("asst-api-key");
-    hasSavedApiKey = Boolean(asst.has_api_key);
+    const provSelVal = document.getElementById("asst-api-provider")?.value || asst.proveedor_api;
+    const provObj = currentProviders.find((p) => p.id === provSelVal);
+    hasSavedApiKey = provObj && provObj.has_key !== undefined ? Boolean(provObj.has_key) : Boolean(asst.has_api_key);
+    const masked = provObj && provObj.key_masked !== undefined ? provObj.key_masked : (asst.api_key_masked || "");
     keyInput.placeholder = hasSavedApiKey
-        ? `Guardada (${asst.api_key_masked}) — escribe para cambiar`
+        ? `Guardada (${masked}) — escribe para cambiar`
         : "Pega tu API key aquí";
     document.getElementById("btn-asst-clear-key").disabled = !hasSavedApiKey;
     updateApiModelVisibility();
+    renderSavedApisBar(asst, window.__selectSavedApiDesktop);
 }
 
 function formatAgo(epochSeconds) {
@@ -572,10 +624,10 @@ function bindEvents() {
     });
 
     // Avanzado
-    document.getElementById("btn-open-settings-modal").addEventListener("click", openSettingsModal);
-    document.getElementById("btn-open-config").addEventListener("click", () => api()?.open_config_dir());
-    document.getElementById("btn-open-data").addEventListener("click", () => api()?.open_data_dir());
-    document.getElementById("btn-open-logs").addEventListener("click", () => api()?.open_logs());
+    document.getElementById("btn-open-settings-modal")?.addEventListener("click", openSettingsModal);
+    document.getElementById("btn-open-config")?.addEventListener("click", () => api()?.open_config_dir());
+    document.getElementById("btn-open-data")?.addEventListener("click", () => api()?.open_data_dir());
+    document.getElementById("btn-open-logs")?.addEventListener("click", () => api()?.open_logs());
 
     document.getElementById("btn-settings-close").addEventListener("click", closeSettingsModal);
     document.getElementById("btn-settings-cancel").addEventListener("click", closeSettingsModal);
@@ -696,10 +748,35 @@ function bindEvents() {
             pollState();
         });
 
+        window.__selectSavedApiDesktop = (provObj) => {
+            if (!provObj) return;
+            const provSel = document.getElementById("asst-api-provider");
+            const keyInput = document.getElementById("asst-api-key");
+            const statusEl = document.getElementById("asst-api-status");
+            const targetModel = provObj.saved_model || provObj.default_model || "";
+            if (provSel) provSel.value = provObj.id;
+            if (keyInput) keyInput.value = "";
+            if (statusEl) {
+                statusEl.className = "asst-api-status";
+                statusEl.textContent = "";
+            }
+            populateApiModels(provObj.id, targetModel);
+            saveAssistant(
+                { proveedor_api: provObj.id, modelo_api: targetModel },
+                `✓ Cambiado a ${provObj.short_name || provObj.id}`
+            );
+            updateApiModelVisibility();
+        };
+
         document.getElementById("asst-api-provider").addEventListener("change", (e) => {
-            populateApiModels(e.target.value, "");
-            document.getElementById("asst-api-status").textContent = "";
-            saveAssistant({}, "Proveedor actualizado");
+            const nextProv = e.target.value;
+            const provObj = currentProviders.find((p) => p.id === nextProv);
+            const targetModel = provObj?.saved_model || provObj?.default_model || "";
+            populateApiModels(nextProv, targetModel);
+            const statusEl = document.getElementById("asst-api-status");
+            statusEl.className = "asst-api-status";
+            statusEl.textContent = "";
+            saveAssistant({ proveedor_api: nextProv, modelo_api: targetModel }, "Proveedor actualizado");
             updateApiModelVisibility();
         });
 
@@ -730,6 +807,9 @@ function bindEvents() {
         });
 
         document.getElementById("asst-api-model").addEventListener("change", () => {
+            const statusEl = document.getElementById("asst-api-status");
+            statusEl.className = "asst-api-status";
+            statusEl.textContent = "";
             saveAssistant({}, "Modelo de API actualizado");
         });
 

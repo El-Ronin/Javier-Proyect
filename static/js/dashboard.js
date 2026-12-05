@@ -404,9 +404,25 @@ function inicializarArrastreTarjetas() {
     const grid = document.getElementById("dashboard-grid");
     if (!grid) return;
 
+    let candidateCard = null;
+    let candidateHandle = null;
     let draggingCard = null;
+    let activePointerId = null;
+    let startX = 0;
+    let startY = 0;
+    let baseOffsetX = 0;
+    let baseOffsetY = 0;
     let currentTarget = null;
     let changed = false;
+    let lastSwapAt = 0;
+
+    const applyDragTransform = (clientX, clientY) => {
+        if (!draggingCard) return;
+        const dx = clientX - startX + baseOffsetX;
+        const dy = clientY - startY + baseOffsetY;
+        const scale = motionReducidoActivo() ? 1 : 1.02;
+        draggingCard.style.transform = `translate3d(${dx}px, ${dy}px, 0) scale(${scale})`;
+    };
 
     const handles = grid.querySelectorAll(".card-drag-handle");
     handles.forEach((handle) => {
@@ -416,9 +432,16 @@ function inicializarArrastreTarjetas() {
             if (!card) return;
 
             e.preventDefault();
-            draggingCard = card;
+            candidateCard = card;
+            candidateHandle = handle;
+            activePointerId = e.pointerId;
+            startX = e.clientX;
+            startY = e.clientY;
+            baseOffsetX = 0;
+            baseOffsetY = 0;
             changed = false;
-            draggingCard.classList.add("is-dragging");
+            draggingCard = null;
+
             if (handle.setPointerCapture) {
                 try {
                     handle.setPointerCapture(e.pointerId);
@@ -427,7 +450,18 @@ function inicializarArrastreTarjetas() {
         });
 
         handle.addEventListener("pointermove", (e) => {
-            if (!draggingCard) return;
+            if (!candidateCard || e.pointerId !== activePointerId) return;
+
+            const dist = Math.hypot(e.clientX - startX, e.clientY - startY);
+            if (!draggingCard) {
+                if (dist < 4) return;
+                draggingCard = candidateCard;
+                draggingCard.classList.remove("is-settling");
+                draggingCard.classList.add("is-dragging");
+            }
+
+            applyDragTransform(e.clientX, e.clientY);
+
             const els = document.elementsFromPoint(e.clientX, e.clientY);
             const overCard = els.find(
                 (el) => el.classList && el.classList.contains("card") && el !== draggingCard
@@ -441,32 +475,188 @@ function inicializarArrastreTarjetas() {
             if (overCard) {
                 currentTarget = overCard;
                 currentTarget.classList.add("drop-target");
+
+                const now = performance.now();
                 const dragId = draggingCard.dataset.cardId;
                 const targetId = overCard.dataset.cardId;
-                if (dragId && targetId && dragId !== targetId) {
+                if (dragId && targetId && dragId !== targetId && now - lastSwapAt > 140) {
+                    const beforeRect = draggingCard.getBoundingClientRect();
                     intercambiarTarjetas(dragId, targetId);
+                    const afterRect = draggingCard.getBoundingClientRect();
+                    baseOffsetX += beforeRect.left - afterRect.left;
+                    baseOffsetY += beforeRect.top - afterRect.top;
+                    applyDragTransform(e.clientX, e.clientY);
+                    lastSwapAt = now;
                     changed = true;
+                    if (navigator.vibrate) {
+                        try { navigator.vibrate(10); } catch (err) {}
+                    }
                 }
             }
         });
 
-        const finalizarArrastre = () => {
-            if (!draggingCard) return;
-            draggingCard.classList.remove("is-dragging");
+        const finalizarArrastre = (e) => {
+            if (!candidateCard || (e && activePointerId !== null && e.pointerId !== activePointerId)) return;
+
+            if (candidateHandle && candidateHandle.releasePointerCapture && activePointerId !== null) {
+                try {
+                    candidateHandle.releasePointerCapture(activePointerId);
+                } catch (err) {}
+            }
+
             if (currentTarget) {
                 currentTarget.classList.remove("drop-target");
                 currentTarget = null;
             }
-            draggingCard = null;
+
+            if (draggingCard) {
+                const settlingCard = draggingCard;
+                settlingCard.classList.remove("is-dragging");
+                if (!motionReducidoActivo()) {
+                    settlingCard.classList.add("is-settling");
+                    requestAnimationFrame(() => {
+                        settlingCard.style.transform = "";
+                    });
+                    const cleanupSettle = () => {
+                        settlingCard.classList.remove("is-settling");
+                        settlingCard.style.transform = "";
+                        settlingCard.removeEventListener("transitionend", cleanupSettle);
+                    };
+                    settlingCard.addEventListener("transitionend", cleanupSettle);
+                    setTimeout(cleanupSettle, 400);
+                } else {
+                    settlingCard.style.transform = "";
+                }
+            }
+
             if (changed) {
                 guardarPrefs(true);
                 mostrarToast("Orden guardado");
             }
+
+            candidateCard = null;
+            candidateHandle = null;
+            draggingCard = null;
+            activePointerId = null;
         };
 
         handle.addEventListener("pointerup", finalizarArrastre);
         handle.addEventListener("pointercancel", finalizarArrastre);
     });
+}
+
+function inicializarGestosSwipe() {
+    const setupSwipeDismiss = (panelEl, closeFn, allowStartFn) => {
+        if (!panelEl) return;
+        let startX = 0;
+        let startY = 0;
+        let startTime = 0;
+        let tracking = false;
+        let draggingDown = false;
+        let currentDy = 0;
+
+        panelEl.addEventListener("touchstart", (e) => {
+            if (e.touches.length !== 1) return;
+            const touch = e.touches[0];
+            if (!allowStartFn(e.target, touch)) return;
+            startX = touch.clientX;
+            startY = touch.clientY;
+            startTime = performance.now();
+            tracking = true;
+            draggingDown = false;
+            currentDy = 0;
+        }, { passive: true });
+
+        panelEl.addEventListener("touchmove", (e) => {
+            if (!tracking || e.touches.length !== 1) return;
+            const touch = e.touches[0];
+            const dx = touch.clientX - startX;
+            const dy = touch.clientY - startY;
+
+            if (!draggingDown) {
+                if (Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy)) {
+                    tracking = false;
+                    return;
+                }
+                if (dy > 10 && dy > Math.abs(dx) * 1.2) {
+                    draggingDown = true;
+                    panelEl.style.transition = "none";
+                } else {
+                    return;
+                }
+            }
+
+            if (draggingDown) {
+                currentDy = Math.max(0, dy);
+                panelEl.style.transform = `translate3d(0, ${currentDy}px, 0)`;
+            }
+        }, { passive: true });
+
+        const endSwipe = () => {
+            if (!tracking) return;
+            tracking = false;
+            if (!draggingDown) return;
+            draggingDown = false;
+
+            const elapsed = Math.max(1, performance.now() - startTime);
+            const velocity = currentDy / elapsed;
+            panelEl.style.transition = "";
+            panelEl.style.transform = "";
+
+            if (currentDy > 85 || (currentDy > 35 && velocity > 0.55)) {
+                closeFn();
+            }
+        };
+
+        panelEl.addEventListener("touchend", endSwipe, { passive: true });
+        panelEl.addEventListener("touchcancel", endSwipe, { passive: true });
+    };
+
+    const drawer = document.getElementById("customize-drawer");
+    const drawerBody = drawer?.querySelector(".drawer-body");
+    const closeCustomize = () => {
+        document.getElementById("customize-drawer")?.classList.remove("is-open");
+        document.getElementById("customize-backdrop")?.classList.remove("is-open");
+        document.getElementById("btn-customize")?.classList.remove("is-active");
+    };
+    setupSwipeDismiss(drawer, closeCustomize, (target) => {
+        if (window.innerWidth >= 640) return false;
+        if (target.closest(".drawer-grab-pill, .drawer-header")) return true;
+        return !drawerBody || drawerBody.scrollTop <= 0;
+    });
+
+    const settingsCard = document.querySelector("#web-settings-modal .web-settings-card");
+    const settingsBody = settingsCard?.querySelector(".web-settings-body");
+    setupSwipeDismiss(settingsCard, cerrarWebSettingsModal, (target) => {
+        if (target.closest("input, select, textarea, button")) return false;
+        if (target.closest(".modal-grab-pill, .modal-header")) return true;
+        return !settingsBody || settingsBody.scrollTop <= 0;
+    });
+
+    // Swipe horizontal entre pestañas en el modal de Ajustes
+    if (settingsBody && HAS_ASSISTANT) {
+        let hStartX = 0;
+        let hStartY = 0;
+        let hActive = false;
+
+        settingsBody.addEventListener("touchstart", (e) => {
+            if (e.touches.length !== 1) return;
+            if (e.target.closest("input, select, textarea")) return;
+            hStartX = e.touches[0].clientX;
+            hStartY = e.touches[0].clientY;
+            hActive = true;
+        }, { passive: true });
+
+        settingsBody.addEventListener("touchend", (e) => {
+            if (!hActive || e.changedTouches.length !== 1) return;
+            hActive = false;
+            const dx = e.changedTouches[0].clientX - hStartX;
+            const dy = e.changedTouches[0].clientY - hStartY;
+            if (Math.abs(dx) > 58 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+                cambiarTabAjustesWeb(dx < 0 ? "general" : "assistant");
+            }
+        }, { passive: true });
+    }
 }
 
 // ============================================================
@@ -630,6 +820,8 @@ function inicializarControlesInterfaz() {
     document.addEventListener("keydown", (e) => {
         if (e.key === "Escape") {
             cerrarModal();
+            cerrarWebSettingsModal();
+            cerrarChatEngineMenu();
             cerrarDrawer();
             cerrarAsistenteWidget();
         }
@@ -889,10 +1081,157 @@ async function matarProceso(nombre) {
 }
 
 // ============================================================
-// Asistente J.A.V.I.E.R. (Chat, Archivos y Apagado Programado)
+// Asistente J.A.V.I.E.R. (Chat Rediseñado + Ajustes Remotos)
 // ============================================================
 
 let chatBusy = false;
+let latestAssistantState = null;
+let assistantPollTimer = null;
+let assistantPollMs = 5000;
+let webSettingsInitialized = false;
+let webCurrentProviders = [];
+let webHasSavedApiKey = false;
+let webCurrentMode = "local";
+
+function formatearHoraChat() {
+    const now = new Date();
+    const hh = String(now.getHours()).padStart(2, "0");
+    const mm = String(now.getMinutes()).padStart(2, "0");
+    return `${hh}:${mm}`;
+}
+
+function iconoArchivo(nombre) {
+    const low = String(nombre || "").toLowerCase();
+    if (low.endsWith(".pdf")) return "📕";
+    if (low.endsWith(".doc") || low.endsWith(".docx") || low.endsWith(".txt") || low.endsWith(".md")) return "📄";
+    if (low.endsWith(".ppt") || low.endsWith(".pptx")) return "📊";
+    if (low.endsWith(".xls") || low.endsWith(".xlsx") || low.endsWith(".csv")) return "📈";
+    if (low.endsWith(".png") || low.endsWith(".jpg") || low.endsWith(".jpeg") || low.endsWith(".webp") || low.endsWith(".gif")) return "🖼️";
+    if (low.endsWith(".mp4") || low.endsWith(".mkv") || low.endsWith(".mov") || low.endsWith(".avi")) return "🎬";
+    if (low.endsWith(".mp3") || low.endsWith(".wav") || low.endsWith(".flac") || low.endsWith(".ogg")) return "🎵";
+    if (low.endsWith(".zip") || low.endsWith(".rar") || low.endsWith(".7z")) return "🗜️";
+    return "📁";
+}
+
+function etiquetaHerramienta(toolName) {
+    const mapa = {
+        buscar_y_enviar_archivo: "📁 Archivos",
+        listar_procesos: "⚙️ Procesos",
+        cerrar_aplicacion: "🛑 Cerrar app",
+        programar_apagado: "⏱ Energía",
+        cancelar_apagado: "⏱ Cancelar energía",
+        estado_sistema: "📊 Telemetría",
+        control_multimedia: "🔊 Multimedia",
+        accion_sistema: "🖥️ Sistema",
+    };
+    return mapa[toolName] || `🔧 ${toolName}`;
+}
+
+function appendInlineMarkdown(parent, text) {
+    const tokenRe = /(`[^`\n]+`|\*\*[^*\n]+\*\*|\*[^*\n]+\*)/g;
+    let lastIdx = 0;
+    let match;
+    while ((match = tokenRe.exec(text)) !== null) {
+        if (match.index > lastIdx) {
+            parent.appendChild(document.createTextNode(text.slice(lastIdx, match.index)));
+        }
+        const tok = match[0];
+        if (tok.startsWith("`") && tok.endsWith("`")) {
+            const code = document.createElement("code");
+            code.className = "chat-inline-code";
+            code.textContent = tok.slice(1, -1);
+            parent.appendChild(code);
+        } else if (tok.startsWith("**") && tok.endsWith("**")) {
+            const strong = document.createElement("strong");
+            strong.textContent = tok.slice(2, -2);
+            parent.appendChild(strong);
+        } else if (tok.startsWith("*") && tok.endsWith("*")) {
+            const em = document.createElement("em");
+            em.textContent = tok.slice(1, -1);
+            parent.appendChild(em);
+        }
+        lastIdx = tokenRe.lastIndex;
+    }
+    if (lastIdx < text.length) {
+        parent.appendChild(document.createTextNode(text.slice(lastIdx)));
+    }
+}
+
+function renderizarMarkdownSeguro(container, rawText) {
+    const text = String(rawText || "").replace(/\r\n/g, "\n");
+    const lines = text.split("\n");
+    let i = 0;
+
+    while (i < lines.length) {
+        const line = lines[i];
+
+        if (line.trim().startsWith("```")) {
+            const codeLines = [];
+            i += 1;
+            while (i < lines.length && !lines[i].trim().startsWith("```")) {
+                codeLines.push(lines[i]);
+                i += 1;
+            }
+            if (i < lines.length) i += 1;
+            const pre = document.createElement("pre");
+            pre.className = "chat-code-block";
+            pre.textContent = codeLines.join("\n");
+            container.appendChild(pre);
+            continue;
+        }
+
+        if (/^\s*[-*•]\s+/.test(line)) {
+            const ul = document.createElement("ul");
+            while (i < lines.length && /^\s*[-*•]\s+/.test(lines[i])) {
+                const li = document.createElement("li");
+                appendInlineMarkdown(li, lines[i].replace(/^\s*[-*•]\s+/, ""));
+                ul.appendChild(li);
+                i += 1;
+            }
+            container.appendChild(ul);
+            continue;
+        }
+
+        if (/^\s*\d+[.)]\s+/.test(line)) {
+            const ol = document.createElement("ol");
+            while (i < lines.length && /^\s*\d+[.)]\s+/.test(lines[i])) {
+                const li = document.createElement("li");
+                appendInlineMarkdown(li, lines[i].replace(/^\s*\d+[.)]\s+/, ""));
+                ol.appendChild(li);
+                i += 1;
+            }
+            container.appendChild(ol);
+            continue;
+        }
+
+        if (!line.trim()) {
+            i += 1;
+            continue;
+        }
+
+        const paraLines = [];
+        while (
+            i < lines.length &&
+            lines[i].trim() &&
+            !lines[i].trim().startsWith("```") &&
+            !/^\s*[-*•]\s+/.test(lines[i]) &&
+            !/^\s*\d+[.)]\s+/.test(lines[i])
+        ) {
+            paraLines.push(lines[i]);
+            i += 1;
+        }
+        const p = document.createElement("p");
+        paraLines.forEach((pl, idx) => {
+            if (idx > 0) p.appendChild(document.createElement("br"));
+            appendInlineMarkdown(p, pl);
+        });
+        container.appendChild(p);
+    }
+
+    if (!container.hasChildNodes()) {
+        container.textContent = text;
+    }
+}
 
 function actualizarBannerApagado(apagado) {
     const banner = document.getElementById("shutdown-banner");
@@ -916,7 +1255,16 @@ function actualizarBannerApagado(apagado) {
     banner.classList.remove("is-hidden");
 }
 
+function programarPollingAsistente(downloading) {
+    const targetMs = downloading ? 1200 : 5000;
+    if (assistantPollTimer && assistantPollMs === targetMs) return;
+    if (assistantPollTimer) clearInterval(assistantPollTimer);
+    assistantPollMs = targetMs;
+    assistantPollTimer = setInterval(actualizarEstadoAsistente, targetMs);
+}
+
 function actualizarEstadoAsistente() {
+    if (!HAS_ASSISTANT) return;
     fetch("/api/asistente/estado")
         .then((res) => {
             if (res.status === 401) return null;
@@ -925,13 +1273,20 @@ function actualizarEstadoAsistente() {
         .then((data) => {
             if (!data || data.status !== "ok" || !data.asistente) return;
             const a = data.asistente;
+            latestAssistantState = a;
+
             const badge = document.getElementById("assistant-engine-badge");
             if (badge) {
                 badge.textContent = a.engine_label || "Asistente";
                 badge.classList.toggle("is-ready", Boolean(a.ready));
             }
+
             const isLocal = a.modo === "local";
-            const runningLocal = Boolean(isLocal && a.local && a.local.running_model);
+            const loc = a.local || {};
+            const runningLocal = Boolean(isLocal && loc.running_model);
+            const downloading = Boolean(loc.downloading);
+
+            programarPollingAsistente(downloading);
 
             const fabDot = document.getElementById("assistant-fab-dot");
             if (fabDot) {
@@ -950,7 +1305,7 @@ function actualizarEstadoAsistente() {
             }
             if (ramText) {
                 ramText.textContent = runningLocal
-                    ? `Modelo en RAM (${a.local.running_model})`
+                    ? `Modelo en RAM (${loc.running_model})`
                     : "En reposo · 0 MB RAM";
             }
 
@@ -966,7 +1321,48 @@ function actualizarEstadoAsistente() {
                 topbarRamBtn.disabled = !runningLocal;
             }
 
+            // Banner de configuración rápida dentro del chat
+            const setupBanner = document.getElementById("chat-setup-banner");
+            const setupText = document.getElementById("chat-setup-banner-text");
+            const btnBannerDl = document.getElementById("btn-chat-banner-download");
+            if (setupBanner && setupText && btnBannerDl) {
+                if (downloading) {
+                    setupBanner.classList.add("is-hidden");
+                } else if (!a.activo) {
+                    setupText.textContent = "El Asistente IA está desactivado.";
+                    btnBannerDl.classList.add("is-hidden");
+                    setupBanner.classList.remove("is-hidden");
+                } else if (isLocal && !loc.selected_ready) {
+                    setupText.textContent = loc.status === "error"
+                        ? `Error al preparar modelo local: ${loc.detail}`
+                        : `Falta descargar el modelo local (${a.modelo_local}) para usarlo sin internet.`;
+                    btnBannerDl.classList.remove("is-hidden");
+                    setupBanner.classList.remove("is-hidden");
+                } else if (!isLocal && !a.has_api_key) {
+                    setupText.textContent = `Falta configurar tu API key de ${a.proveedor_api}.`;
+                    btnBannerDl.classList.add("is-hidden");
+                    setupBanner.classList.remove("is-hidden");
+                } else {
+                    setupBanner.classList.add("is-hidden");
+                }
+            }
+
+            // Banner de descarga en vivo dentro del chat
+            const chatDlBanner = document.getElementById("chat-dl-banner");
+            const chatDlText = document.getElementById("chat-dl-text");
+            const chatDlBar = document.getElementById("chat-dl-bar");
+            if (chatDlBanner && chatDlText && chatDlBar) {
+                if (downloading) {
+                    chatDlText.textContent = loc.download_stage || "Descargando modelo local...";
+                    chatDlBar.style.width = `${Math.round(loc.download_pct || 0)}%`;
+                    chatDlBanner.classList.remove("is-hidden");
+                } else {
+                    chatDlBanner.classList.add("is-hidden");
+                }
+            }
+
             actualizarBannerApagado(a.apagado_programado);
+            renderWebAssistantSettings(a);
         })
         .catch(() => {});
 }
@@ -991,17 +1387,50 @@ function cancelarApagadoProgramadoUI() {
         .catch(() => mostrarToast("Error al cancelar apagado", true));
 }
 
-function agregarMensajeChat(role, texto, attachments = [], actions = []) {
+function agregarMensajeChat(role, texto, attachments = [], actions = [], toolsUsed = []) {
     const container = document.getElementById("chat-messages");
     if (!container) return null;
+
+    const chipsWrap = document.getElementById("chat-suggestions");
+    if (role === "user" && chipsWrap) {
+        chipsWrap.classList.add("is-compact");
+    }
 
     const wrap = document.createElement("div");
     wrap.className = `chat-msg ${role === "user" ? "chat-msg-user" : "chat-msg-assistant"}`;
 
+    if (role !== "user") {
+        const avatar = document.createElement("div");
+        avatar.className = "chat-msg-avatar";
+        avatar.setAttribute("aria-hidden", "true");
+        avatar.textContent = "J";
+        wrap.appendChild(avatar);
+    }
+
+    const col = document.createElement("div");
+    col.className = "chat-msg-col";
+
+    if (role !== "user" && Array.isArray(toolsUsed) && toolsUsed.length > 0) {
+        const toolsRow = document.createElement("div");
+        toolsRow.className = "chat-tools-row";
+        const uniqueTools = [...new Set(toolsUsed)];
+        uniqueTools.forEach((tname) => {
+            const pill = document.createElement("span");
+            pill.className = "chat-tool-badge";
+            pill.textContent = etiquetaHerramienta(tname);
+            toolsRow.appendChild(pill);
+        });
+        col.appendChild(toolsRow);
+    }
+
     const bubble = document.createElement("div");
     bubble.className = "chat-bubble";
-    bubble.textContent = texto;
-    wrap.appendChild(bubble);
+    if (role === "user") {
+        bubble.textContent = texto;
+    } else {
+        renderizarMarkdownSeguro(bubble, texto);
+    }
+    col.appendChild(bubble);
 
     if (Array.isArray(attachments) && attachments.length > 0) {
         const list = document.createElement("div");
@@ -1011,6 +1440,11 @@ function agregarMensajeChat(role, texto, attachments = [], actions = []) {
             card.className = "chat-file-card";
             card.href = att.url;
             card.setAttribute("download", att.nombre || "archivo");
+
+            const iconEl = document.createElement("span");
+            iconEl.className = "chat-file-icon";
+            iconEl.setAttribute("aria-hidden", "true");
+            iconEl.textContent = iconoArchivo(att.nombre);
 
             const metaWrap = document.createElement("div");
             metaWrap.className = "chat-file-meta";
@@ -1031,11 +1465,12 @@ function agregarMensajeChat(role, texto, attachments = [], actions = []) {
             dlPill.className = "chat-file-dl";
             dlPill.textContent = "Descargar";
 
+            card.appendChild(iconEl);
             card.appendChild(metaWrap);
             card.appendChild(dlPill);
             list.appendChild(card);
         });
-        wrap.appendChild(list);
+        col.appendChild(list);
     }
 
     if (Array.isArray(actions) && actions.length > 0) {
@@ -1122,10 +1557,34 @@ function agregarMensajeChat(role, texto, attachments = [], actions = []) {
             }
         });
         if (actRow.children.length > 0) {
-            wrap.appendChild(actRow);
+            col.appendChild(actRow);
         }
     }
 
+    const metaRow = document.createElement("div");
+    metaRow.className = "chat-msg-meta";
+    const timeSpan = document.createElement("span");
+    timeSpan.textContent = formatearHoraChat();
+    metaRow.appendChild(timeSpan);
+
+    if (role !== "user" && texto) {
+        const copyBtn = document.createElement("button");
+        copyBtn.type = "button";
+        copyBtn.className = "chat-copy-btn";
+        copyBtn.textContent = "Copiar";
+        copyBtn.addEventListener("click", () => {
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+                navigator.clipboard.writeText(texto).then(() => {
+                    copyBtn.textContent = "✓ Copiado";
+                    setTimeout(() => { copyBtn.textContent = "Copiar"; }, 1600);
+                }).catch(() => {});
+            }
+        });
+        metaRow.appendChild(copyBtn);
+    }
+
+    col.appendChild(metaRow);
+    wrap.appendChild(col);
     container.appendChild(wrap);
     container.scrollTop = container.scrollHeight;
     return wrap;
@@ -1138,16 +1597,47 @@ function crearIndicadorEscribiendo() {
     const wrap = document.createElement("div");
     wrap.className = "chat-msg chat-msg-assistant chat-msg-typing";
 
+    const avatar = document.createElement("div");
+    avatar.className = "chat-msg-avatar";
+    avatar.setAttribute("aria-hidden", "true");
+    avatar.textContent = "J";
+    wrap.appendChild(avatar);
+
     const bubble = document.createElement("div");
-    bubble.className = "chat-bubble typing-dots";
+    bubble.className = "chat-bubble typing-bubble";
+
+    const dots = document.createElement("span");
+    dots.className = "typing-dots";
     for (let i = 0; i < 3; i += 1) {
         const dot = document.createElement("span");
-        bubble.appendChild(dot);
+        dots.appendChild(dot);
     }
+
+    const label = document.createElement("span");
+    label.className = "typing-label";
+    const isWarmingLocal =
+        latestAssistantState &&
+        latestAssistantState.modo === "local" &&
+        latestAssistantState.local &&
+        latestAssistantState.local.selected_ready &&
+        !latestAssistantState.local.running_model;
+    label.textContent = isWarmingLocal
+        ? "Cargando modelo local en memoria..."
+        : "J.A.V.I.E.R. está pensando...";
+
+    bubble.appendChild(dots);
+    bubble.appendChild(label);
     wrap.appendChild(bubble);
     container.appendChild(wrap);
     container.scrollTop = container.scrollHeight;
     return wrap;
+}
+
+function ajustarAlturaChatInput() {
+    const input = document.getElementById("chat-input");
+    if (!input) return;
+    input.style.height = "auto";
+    input.style.height = `${Math.min(112, Math.max(34, input.scrollHeight))}px`;
 }
 
 async function enviarMensajeChat(mensajeTexto) {
@@ -1156,9 +1646,14 @@ async function enviarMensajeChat(mensajeTexto) {
 
     const input = document.getElementById("chat-input");
     const sendBtn = document.getElementById("btn-chat-send");
+    const headerAvatar = document.getElementById("asst-widget-avatar");
     chatBusy = true;
     if (sendBtn) sendBtn.disabled = true;
-    if (input) input.value = "";
+    if (headerAvatar) headerAvatar.classList.add("is-thinking");
+    if (input) {
+        input.value = "";
+        ajustarAlturaChatInput();
+    }
 
     agregarMensajeChat("user", clean);
     const typingEl = crearIndicadorEscribiendo();
@@ -1190,7 +1685,8 @@ async function enviarMensajeChat(mensajeTexto) {
             "assistant",
             data.reply || "No obtuve respuesta.",
             data.attachments || [],
-            data.actions || []
+            data.actions || [],
+            data.tools_used || []
         );
         if (data.apagado_programado) {
             actualizarBannerApagado(data.apagado_programado);
@@ -1205,6 +1701,7 @@ async function enviarMensajeChat(mensajeTexto) {
     } finally {
         chatBusy = false;
         if (sendBtn) sendBtn.disabled = false;
+        if (headerAvatar) headerAvatar.classList.remove("is-thinking");
         if (input) input.focus();
     }
 }
@@ -1261,10 +1758,881 @@ function liberarMemoriaModeloIA() {
         .catch(() => mostrarToast("No se pudo liberar la memoria del modelo", true));
 }
 
+// ============================================================
+// Modal de Ajustes Remotos desde la Página Web
+// ============================================================
+
+function cambiarTabAjustesWeb(tabName) {
+    const modal = document.getElementById("web-settings-modal");
+    if (!modal) return;
+    const isGeneral = tabName === "general" || !HAS_ASSISTANT;
+
+    modal.querySelectorAll(".settings-tab-btn").forEach((btn) => {
+        const active = btn.dataset.settingsTab === (isGeneral ? "general" : "assistant");
+        btn.classList.toggle("is-active", active);
+        btn.setAttribute("aria-selected", String(active));
+    });
+
+    const pAsst = document.getElementById("settings-panel-assistant");
+    const pGen = document.getElementById("settings-panel-general");
+    if (pAsst) pAsst.classList.toggle("is-active", !isGeneral);
+    if (pGen) pGen.classList.toggle("is-active", isGeneral);
+}
+
+function setWebAssistantModeUI(mode) {
+    webCurrentMode = mode === "api" ? "api" : "local";
+    document.querySelectorAll("[data-web-asst-mode]").forEach((btn) => {
+        const active = btn.dataset.webAsstMode === webCurrentMode;
+        btn.classList.toggle("is-active", active);
+        btn.setAttribute("aria-pressed", String(active));
+    });
+    const localPanel = document.getElementById("web-asst-local-panel");
+    const apiPanel = document.getElementById("web-asst-api-panel");
+    if (localPanel) localPanel.classList.toggle("is-hidden", webCurrentMode !== "local");
+    if (apiPanel) apiPanel.classList.toggle("is-hidden", webCurrentMode !== "api");
+}
+
+function populateWebApiModels(providerId, selectedModel, customModels = null) {
+    const select = document.getElementById("web-asst-api-model");
+    if (!select) return;
+    const prov = webCurrentProviders.find((p) => p.id === providerId) || webCurrentProviders[0];
+    if (!prov && !Array.isArray(customModels)) return;
+
+    const list = Array.isArray(customModels) && customModels.length > 0
+        ? [...customModels]
+        : [...(prov?.models || [])];
+    if (selectedModel && !list.some((m) => m.id === selectedModel)) {
+        list.push({ id: selectedModel, name: selectedModel });
+    }
+
+    select.innerHTML = "";
+    list.forEach((m) => {
+        const opt = document.createElement("option");
+        opt.value = m.id;
+        opt.textContent = m.name;
+        select.appendChild(opt);
+    });
+    const valid = list.some((m) => m.id === selectedModel);
+    select.value = valid ? selectedModel : (prov?.default_model || list[0]?.id || "");
+}
+
+function updateWebProviderKeyUI(asst) {
+    const provSel = document.getElementById("web-asst-api-provider");
+    const keyInput = document.getElementById("web-asst-api-key");
+    const savedBadge = document.getElementById("web-asst-key-saved-badge");
+    const clearBtn = document.getElementById("btn-web-asst-clear-key");
+    const keyLink = document.getElementById("web-asst-get-key-link");
+    if (!provSel || !keyInput) return;
+
+    const prov = webCurrentProviders.find((p) => p.id === provSel.value);
+    if (keyLink && prov?.key_url) {
+        keyLink.href = prov.key_url;
+    }
+
+    const hasKey = prov && prov.has_key !== undefined
+        ? Boolean(prov.has_key)
+        : Boolean(asst?.has_api_key);
+    const masked = prov && prov.key_masked !== undefined
+        ? prov.key_masked
+        : (asst?.api_key_masked || "");
+    webHasSavedApiKey = hasKey;
+
+    keyInput.placeholder = hasKey
+        ? `Guardada (${masked}) — escribe para cambiar`
+        : "Pega tu API key aquí";
+    if (savedBadge) savedBadge.classList.toggle("is-hidden", !hasKey);
+    if (clearBtn) clearBtn.disabled = !hasKey;
+}
+
+function collectWebAssistantConfig(extra = {}) {
+    return {
+        activo: Boolean(document.getElementById("web-sw-assistant-active")?.checked),
+        modo: webCurrentMode,
+        modelo_local: latestAssistantState?.modelo_local || "qwen2.5-3b",
+        inactividad_min: Number(document.getElementById("web-asst-idle-min")?.value ?? 5),
+        proveedor_api: document.getElementById("web-asst-api-provider")?.value || "gemini",
+        modelo_api: document.getElementById("web-asst-api-model")?.value || "",
+        ...extra,
+    };
+}
+
+async function guardarConfigAsistenteWeb(extra = {}, toastMsg = "") {
+    try {
+        const res = await fetch("/api/asistente/config", {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json",
+                "X-CSRF-Token": obtenerCsrfToken(),
+            },
+            body: JSON.stringify(collectWebAssistantConfig(extra)),
+        });
+        if (res.status === 401) {
+            window.location.href = "/login";
+            return null;
+        }
+        const data = await res.json();
+        if (data?.asistente) {
+            latestAssistantState = data.asistente;
+            renderWebAssistantSettings(data.asistente);
+        }
+        if (toastMsg) mostrarToast(toastMsg, data.status === "error");
+        actualizarEstadoAsistente();
+        return data;
+    } catch (e) {
+        mostrarToast("Error guardando ajustes del asistente", true);
+        return null;
+    }
+}
+
+async function iniciarDescargaModeloWeb(modelId) {
+    try {
+        const res = await fetch("/api/asistente/modelos/descargar", {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json",
+                "X-CSRF-Token": obtenerCsrfToken(),
+            },
+            body: JSON.stringify(modelId ? { modelo_local: modelId } : {}),
+        });
+        if (res.status === 401) {
+            window.location.href = "/login";
+            return;
+        }
+        const data = await res.json();
+        mostrarToast(data.detalle || "Iniciando descarga...", data.status === "error");
+        programarPollingAsistente(true);
+        actualizarEstadoAsistente();
+    } catch (e) {
+        mostrarToast("No se pudo iniciar la descarga del modelo", true);
+    }
+}
+
+async function cancelarDescargaModeloWeb() {
+    try {
+        const res = await fetch("/api/asistente/modelos/cancelar", {
+            method: "POST",
+            headers: { "X-CSRF-Token": obtenerCsrfToken() },
+        });
+        if (res.status === 401) {
+            window.location.href = "/login";
+            return;
+        }
+        const data = await res.json();
+        mostrarToast(data.detalle || "Cancelando descarga...");
+        actualizarEstadoAsistente();
+    } catch (e) {}
+}
+
+async function eliminarModeloLocalWeb(modelId) {
+    try {
+        const res = await fetch("/api/asistente/modelos/eliminar", {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json",
+                "X-CSRF-Token": obtenerCsrfToken(),
+            },
+            body: JSON.stringify({ modelo_local: modelId }),
+        });
+        if (res.status === 401) {
+            window.location.href = "/login";
+            return;
+        }
+        const data = await res.json();
+        mostrarToast(data.detalle || "Modelo eliminado", data.status === "error");
+        actualizarEstadoAsistente();
+    } catch (e) {
+        mostrarToast("Error al eliminar el modelo", true);
+    }
+}
+
+function renderLocalModelCardsWeb(asst) {
+    const listEl = document.getElementById("web-local-models-list");
+    if (!listEl) return;
+    const loc = asst.local || {};
+    const catalog = Array.isArray(loc.catalog) ? loc.catalog : [];
+    const selectedId = asst.modelo_local || "qwen2.5-3b";
+    const downloading = Boolean(loc.downloading);
+    const runtimeReady = Boolean(loc.runtime_ready);
+
+    listEl.innerHTML = "";
+    catalog.forEach((item) => {
+        const isSelected = item.id === selectedId;
+        const isInstalled = Boolean(item.installed);
+        const isReady = runtimeReady && isInstalled;
+        const isThisDownloading = downloading && loc.downloading_model === item.id;
+
+        const card = document.createElement("div");
+        card.className = `local-model-card${isSelected ? " is-selected" : ""}`;
+
+        const info = document.createElement("div");
+        info.className = "local-model-info";
+        info.addEventListener("click", () => {
+            if (!isSelected) {
+                guardarConfigAsistenteWeb({ modelo_local: item.id }, "Modelo local seleccionado");
+            }
+        });
+
+        const name = document.createElement("div");
+        name.className = "local-model-name";
+        name.textContent = item.name;
+        info.appendChild(name);
+
+        const meta = document.createElement("div");
+        meta.className = "local-model-meta";
+
+        const sizeSpan = document.createElement("span");
+        sizeSpan.textContent = item.size_label || "";
+        meta.appendChild(sizeSpan);
+
+        if (isReady) {
+            const b = document.createElement("span");
+            b.className = "local-model-badge is-installed";
+            b.textContent = "Descargado";
+            meta.appendChild(b);
+        } else if (isInstalled && !runtimeReady) {
+            const b = document.createElement("span");
+            b.className = "local-model-badge";
+            b.textContent = "Falta motor";
+            meta.appendChild(b);
+        }
+
+        if (isSelected) {
+            const b = document.createElement("span");
+            b.className = "local-model-badge is-active";
+            b.textContent = "Activo";
+            meta.appendChild(b);
+        }
+
+        info.appendChild(meta);
+        card.appendChild(info);
+
+        const actions = document.createElement("div");
+        actions.className = "local-model-actions";
+
+        if (!isReady) {
+            const dlBtn = document.createElement("button");
+            dlBtn.type = "button";
+            dlBtn.className = "btn-submit btn-mini";
+            dlBtn.disabled = downloading;
+            dlBtn.textContent = isThisDownloading ? "Descargando..." : "Descargar";
+            dlBtn.addEventListener("click", (e) => {
+                e.stopPropagation();
+                iniciarDescargaModeloWeb(item.id);
+            });
+            actions.appendChild(dlBtn);
+        } else if (!isSelected) {
+            const useBtn = document.createElement("button");
+            useBtn.type = "button";
+            useBtn.className = "btn-mini";
+            useBtn.textContent = "Usar";
+            useBtn.addEventListener("click", (e) => {
+                e.stopPropagation();
+                guardarConfigAsistenteWeb({ modelo_local: item.id }, "Modelo local seleccionado");
+            });
+            actions.appendChild(useBtn);
+        }
+
+        if (isInstalled) {
+            const delBtn = document.createElement("button");
+            delBtn.type = "button";
+            delBtn.className = "btn-danger btn-mini";
+            delBtn.disabled = downloading;
+            delBtn.textContent = "Eliminar";
+            delBtn.addEventListener("click", (e) => {
+                e.stopPropagation();
+                eliminarModeloLocalWeb(item.id);
+            });
+            actions.appendChild(delBtn);
+        }
+
+        card.appendChild(actions);
+        listEl.appendChild(card);
+    });
+}
+
+function renderWebSavedApisBar(asst) {
+    const wrap = document.getElementById("web-saved-apis-wrap");
+    const bar = document.getElementById("web-saved-apis-bar");
+    if (!wrap || !bar) return;
+
+    const saved = webCurrentProviders.filter((p) => p.has_key);
+    if (saved.length === 0) {
+        wrap.classList.add("is-hidden");
+        bar.innerHTML = "";
+        return;
+    }
+
+    const activeProv = document.getElementById("web-asst-api-provider")?.value || asst?.proveedor_api || "";
+    bar.innerHTML = "";
+    saved.forEach((p) => {
+        const pill = document.createElement("button");
+        pill.type = "button";
+        pill.className = `saved-api-pill${p.id === activeProv ? " is-active" : ""}`;
+        pill.title = `${p.short_name || p.id} · ${p.saved_model || p.default_model}`;
+
+        const dot = document.createElement("span");
+        dot.className = "saved-api-dot";
+
+        const label = document.createElement("span");
+        label.textContent = p.short_name || p.id;
+
+        const mod = document.createElement("span");
+        mod.className = "saved-api-model";
+        mod.textContent = p.saved_model || p.default_model || "";
+
+        pill.appendChild(dot);
+        pill.appendChild(label);
+        pill.appendChild(mod);
+        pill.addEventListener("click", () => {
+            seleccionarApiGuardadaWeb(p);
+        });
+        bar.appendChild(pill);
+    });
+    wrap.classList.remove("is-hidden");
+}
+
+function seleccionarApiGuardadaWeb(provObj) {
+    if (!provObj) return;
+    const provSel = document.getElementById("web-asst-api-provider");
+    const keyInput = document.getElementById("web-asst-api-key");
+    const statusEl = document.getElementById("web-asst-api-status");
+    const targetModel = provObj.saved_model || provObj.default_model || "";
+    if (provSel) provSel.value = provObj.id;
+    if (keyInput) keyInput.value = "";
+    if (statusEl) {
+        statusEl.className = "web-inline-status";
+        statusEl.textContent = "";
+    }
+    setWebAssistantModeUI("api");
+    populateWebApiModels(provObj.id, targetModel);
+    updateWebProviderKeyUI(latestAssistantState);
+    guardarConfigAsistenteWeb(
+        { modo: "api", proveedor_api: provObj.id, modelo_api: targetModel },
+        `✓ Cambiado a ${provObj.short_name || provObj.id}`
+    );
+}
+
+function cerrarChatEngineMenu() {
+    const menu = document.getElementById("chat-engine-menu");
+    const badge = document.getElementById("assistant-engine-badge");
+    if (menu) menu.classList.add("is-hidden");
+    if (badge) badge.setAttribute("aria-expanded", "false");
+}
+
+function renderChatEngineMenu(asst) {
+    const menu = document.getElementById("chat-engine-menu");
+    if (!menu || !asst) return;
+
+    menu.innerHTML = "";
+    const providers = Array.isArray(asst.providers) ? asst.providers : webCurrentProviders;
+    const savedApis = providers.filter((p) => p.has_key);
+
+    if (savedApis.length > 0) {
+        const lbl = document.createElement("div");
+        lbl.className = "chat-engine-section-label";
+        lbl.textContent = "APIs guardadas";
+        menu.appendChild(lbl);
+
+        const row = document.createElement("div");
+        row.className = "chat-engine-pills";
+        savedApis.forEach((p) => {
+            const isAct = asst.modo === "api" && asst.proveedor_api === p.id;
+            const pill = document.createElement("button");
+            pill.type = "button";
+            pill.className = `saved-api-pill${isAct ? " is-active" : ""}`;
+
+            const dot = document.createElement("span");
+            dot.className = "saved-api-dot";
+
+            const name = document.createElement("span");
+            name.textContent = p.short_name || p.id;
+
+            const mod = document.createElement("span");
+            mod.className = "saved-api-model";
+            mod.textContent = p.saved_model || p.default_model || "";
+
+            pill.appendChild(dot);
+            pill.appendChild(name);
+            pill.appendChild(mod);
+            pill.addEventListener("click", () => {
+                cerrarChatEngineMenu();
+                seleccionarApiGuardadaWeb(p);
+            });
+            row.appendChild(pill);
+        });
+        menu.appendChild(row);
+    }
+
+    const loc = asst.local || {};
+    const installedLocal = Array.isArray(loc.catalog)
+        ? loc.catalog.filter((m) => m.installed && loc.runtime_ready)
+        : [];
+    if (installedLocal.length > 0) {
+        const lblLoc = document.createElement("div");
+        lblLoc.className = "chat-engine-section-label";
+        lblLoc.textContent = "Modelos locales";
+        menu.appendChild(lblLoc);
+
+        const rowLoc = document.createElement("div");
+        rowLoc.className = "chat-engine-pills";
+        installedLocal.forEach((m) => {
+            const isAct = asst.modo === "local" && asst.modelo_local === m.id;
+            const pill = document.createElement("button");
+            pill.type = "button";
+            pill.className = `saved-api-pill${isAct ? " is-active" : ""}`;
+            pill.textContent = m.id;
+            pill.addEventListener("click", () => {
+                cerrarChatEngineMenu();
+                setWebAssistantModeUI("local");
+                guardarConfigAsistenteWeb(
+                    { modo: "local", modelo_local: m.id },
+                    `✓ Cambiado a ${m.id}`
+                );
+            });
+            rowLoc.appendChild(pill);
+        });
+        menu.appendChild(rowLoc);
+    }
+
+    const cfgBtn = document.createElement("button");
+    cfgBtn.type = "button";
+    cfgBtn.className = "web-link-btn chat-engine-footer-btn";
+    cfgBtn.textContent = "⚙ Abrir Ajustes de IA...";
+    cfgBtn.addEventListener("click", () => {
+        cerrarChatEngineMenu();
+        abrirWebSettingsModal("assistant");
+    });
+    menu.appendChild(cfgBtn);
+}
+
+function renderWebAssistantSettings(asst) {
+    if (!asst || !document.getElementById("settings-panel-assistant")) return;
+    if (Array.isArray(asst.providers) && asst.providers.length > 0) {
+        webCurrentProviders = asst.providers;
+    }
+
+    if (!webSettingsInitialized) {
+        const swActive = document.getElementById("web-sw-assistant-active");
+        if (swActive) swActive.checked = Boolean(asst.activo);
+        setWebAssistantModeUI(asst.modo || "local");
+
+        const idleSel = document.getElementById("web-asst-idle-min");
+        if (idleSel) {
+            idleSel.value = String(asst.inactividad_min !== undefined ? asst.inactividad_min : 5);
+        }
+
+        const provSel = document.getElementById("web-asst-api-provider");
+        if (provSel && webCurrentProviders.length > 0) {
+            provSel.innerHTML = "";
+            webCurrentProviders.forEach((p) => {
+                const opt = document.createElement("option");
+                opt.value = p.id;
+                opt.textContent = p.name;
+                provSel.appendChild(opt);
+            });
+            provSel.value = asst.proveedor_api || "gemini";
+            populateWebApiModels(provSel.value, asst.modelo_api);
+        }
+        webSettingsInitialized = true;
+    }
+
+    const loc = asst.local || {};
+    const statusEl = document.getElementById("web-asst-local-status");
+    if (statusEl) {
+        statusEl.className = "web-status-pill";
+        if (loc.status === "running" || loc.status === "idle") {
+            statusEl.classList.add("is-online");
+        } else if (loc.status === "downloading" || loc.status === "starting") {
+            statusEl.classList.add("is-warn");
+        } else if (loc.status === "error") {
+            statusEl.classList.add("is-err");
+        }
+        statusEl.textContent = loc.detail || "Modelo local no descargado";
+    }
+
+    const dlWrap = document.getElementById("web-asst-dl-wrap");
+    const dlBar = document.getElementById("web-asst-dl-bar");
+    const dlText = document.getElementById("web-asst-dl-text");
+    const dlPct = document.getElementById("web-asst-dl-pct");
+    if (dlWrap && dlBar && dlText && dlPct) {
+        if (loc.downloading) {
+            const pct = Math.round(loc.download_pct || 0);
+            dlWrap.classList.remove("is-hidden");
+            dlBar.style.width = `${pct}%`;
+            dlText.textContent = loc.download_stage || "Descargando...";
+            dlPct.textContent = `${pct}%`;
+        } else {
+            dlWrap.classList.add("is-hidden");
+        }
+    }
+
+    const unloadBtn = document.getElementById("btn-web-asst-unload");
+    if (unloadBtn) {
+        unloadBtn.disabled = !loc.running_model;
+    }
+
+    renderLocalModelCardsWeb(asst);
+    renderWebSavedApisBar(asst);
+    updateWebProviderKeyUI(asst);
+}
+
+async function cargarAjustesGeneralesWeb() {
+    try {
+        const res = await fetch("/api/ajustes");
+        if (res.status === 401) return;
+        const data = await res.json();
+        if (!data || data.status !== "ok") return;
+        const aj = data.ajustes || {};
+        const maxInput = document.getElementById("web-cfg-max-mb");
+        if (maxInput && aj.max_archivo_mb !== undefined) {
+            maxInput.value = String(aj.max_archivo_mb);
+        }
+        const edInfo = document.getElementById("web-cfg-edition-info");
+        if (edInfo) {
+            const edLabel = data.variant === "ai" ? "AI" : "Estándar";
+            edInfo.textContent = `J.A.V.I.E.R. v${data.version || ""} · Edición ${edLabel}`;
+        }
+    } catch (e) {}
+}
+
+function abrirWebSettingsModal(initialTab = null) {
+    const modal = document.getElementById("web-settings-modal");
+    if (!modal) return;
+    if (initialTab) {
+        cambiarTabAjustesWeb(initialTab);
+    } else {
+        cambiarTabAjustesWeb(HAS_ASSISTANT ? "assistant" : "general");
+    }
+    const genStatus = document.getElementById("web-cfg-general-status");
+    if (genStatus) {
+        genStatus.className = "web-inline-status";
+        genStatus.textContent = "";
+    }
+    cargarAjustesGeneralesWeb();
+    if (HAS_ASSISTANT) {
+        if (latestAssistantState) renderWebAssistantSettings(latestAssistantState);
+        actualizarEstadoAsistente();
+    }
+    modal.classList.add("is-open");
+}
+
+function cerrarWebSettingsModal() {
+    const modal = document.getElementById("web-settings-modal");
+    if (modal) modal.classList.remove("is-open");
+}
+
+function inicializarAjustesWeb() {
+    const modal = document.getElementById("web-settings-modal");
+    const btnSettings = document.getElementById("btn-settings");
+    const btnClose = document.getElementById("btn-close-settings");
+
+    if (btnSettings) {
+        btnSettings.addEventListener("click", () => abrirWebSettingsModal());
+    }
+    if (btnClose) {
+        btnClose.addEventListener("click", cerrarWebSettingsModal);
+    }
+    if (modal) {
+        modal.addEventListener("click", (e) => {
+            if (e.target === modal) cerrarWebSettingsModal();
+        });
+        modal.querySelectorAll(".settings-tab-btn").forEach((btn) => {
+            btn.addEventListener("click", () => cambiarTabAjustesWeb(btn.dataset.settingsTab));
+        });
+    }
+
+    const btnSaveGeneral = document.getElementById("btn-web-cfg-save-general");
+    if (btnSaveGeneral) {
+        btnSaveGeneral.addEventListener("click", async () => {
+            const statusEl = document.getElementById("web-cfg-general-status");
+            const maxVal = Number(document.getElementById("web-cfg-max-mb")?.value || 100);
+            const res = await fetch("/api/ajustes", {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json",
+                    "X-CSRF-Token": obtenerCsrfToken(),
+                },
+                body: JSON.stringify({ max_archivo_mb: maxVal }),
+            });
+            const data = await res.json();
+            if (statusEl) {
+                statusEl.className = `web-inline-status ${res.ok ? "is-ok" : "is-err"}`;
+                statusEl.textContent = res.ok
+                    ? "✓ Límite de archivo actualizado."
+                    : `✕ ${data.detalle || "No se pudo guardar."}`;
+            }
+            if (res.ok) mostrarToast("✓ Ajustes guardados");
+        });
+    }
+
+    const btnSavePass = document.getElementById("btn-web-cfg-save-pass");
+    if (btnSavePass) {
+        btnSavePass.addEventListener("click", async () => {
+            const curEl = document.getElementById("web-cfg-cur-pass");
+            const newEl = document.getElementById("web-cfg-new-pass");
+            const confEl = document.getElementById("web-cfg-confirm-pass");
+            const statusEl = document.getElementById("web-cfg-general-status");
+
+            const curPass = (curEl?.value || "").trim();
+            const newPass = (newEl?.value || "").trim();
+            const confPass = (confEl?.value || "").trim();
+
+            if (!curPass || !newPass) {
+                if (statusEl) {
+                    statusEl.className = "web-inline-status is-err";
+                    statusEl.textContent = "✕ Ingresa tu contraseña actual y la nueva.";
+                }
+                return;
+            }
+            if (newPass.length < 4) {
+                if (statusEl) {
+                    statusEl.className = "web-inline-status is-err";
+                    statusEl.textContent = "✕ La nueva contraseña debe tener al menos 4 caracteres.";
+                }
+                return;
+            }
+            if (newPass !== confPass) {
+                if (statusEl) {
+                    statusEl.className = "web-inline-status is-err";
+                    statusEl.textContent = "✕ Las contraseñas nuevas no coinciden.";
+                }
+                return;
+            }
+
+            try {
+                const res = await fetch("/api/ajustes", {
+                    method: "POST",
+                    headers: {
+                        "Content-Type": "application/json",
+                        "X-CSRF-Token": obtenerCsrfToken(),
+                    },
+                    body: JSON.stringify({ current_password: curPass, new_password: newPass }),
+                });
+                const data = await res.json();
+                if (!res.ok) {
+                    if (statusEl) {
+                        statusEl.className = "web-inline-status is-err";
+                        statusEl.textContent = `✕ ${data.detalle || "No se pudo cambiar la contraseña."}`;
+                    }
+                    return;
+                }
+                if (curEl) curEl.value = "";
+                if (newEl) newEl.value = "";
+                if (confEl) confEl.value = "";
+                mostrarToast("✓ Contraseña actualizada. Inicia sesión de nuevo.");
+                if (data.relogin_required) {
+                    setTimeout(() => { window.location.href = "/login"; }, 900);
+                }
+            } catch (e) {
+                if (statusEl) {
+                    statusEl.className = "web-inline-status is-err";
+                    statusEl.textContent = "✕ Error de conexión.";
+                }
+            }
+        });
+    }
+
+    if (!HAS_ASSISTANT) return;
+
+    const swActive = document.getElementById("web-sw-assistant-active");
+    if (swActive) {
+        swActive.addEventListener("change", () => {
+            guardarConfigAsistenteWeb({}, swActive.checked ? "✓ Asistente activado" : "Asistente desactivado");
+        });
+    }
+
+    document.querySelectorAll("[data-web-asst-mode]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+            const nextMode = btn.dataset.webAsstMode;
+            setWebAssistantModeUI(nextMode);
+            guardarConfigAsistenteWeb({}, nextMode === "api" ? "Modo API activado" : "Modo Local activado");
+        });
+    });
+
+    const idleSel = document.getElementById("web-asst-idle-min");
+    if (idleSel) {
+        idleSel.addEventListener("change", () => {
+            guardarConfigAsistenteWeb({}, "Tiempo de reposo actualizado");
+        });
+    }
+
+    const cancelDlBtn = document.getElementById("btn-web-asst-cancel-dl");
+    if (cancelDlBtn) cancelDlBtn.addEventListener("click", cancelarDescargaModeloWeb);
+
+    const unloadBtn = document.getElementById("btn-web-asst-unload");
+    if (unloadBtn) unloadBtn.addEventListener("click", liberarMemoriaModeloIA);
+
+    const provSel = document.getElementById("web-asst-api-provider");
+    if (provSel) {
+        provSel.addEventListener("change", () => {
+            const nextProv = provSel.value;
+            const provObj = webCurrentProviders.find((p) => p.id === nextProv);
+            const targetModel = provObj?.saved_model || provObj?.default_model || "";
+            const apiStatus = document.getElementById("web-asst-api-status");
+            if (apiStatus) {
+                apiStatus.className = "web-inline-status";
+                apiStatus.textContent = "";
+            }
+            const keyInput = document.getElementById("web-asst-api-key");
+            if (keyInput) keyInput.value = "";
+            populateWebApiModels(nextProv, targetModel);
+            updateWebProviderKeyUI(latestAssistantState);
+            guardarConfigAsistenteWeb(
+                { proveedor_api: nextProv, modelo_api: targetModel },
+                "Proveedor actualizado"
+            );
+        });
+    }
+
+    const modelSel = document.getElementById("web-asst-api-model");
+    if (modelSel) {
+        modelSel.addEventListener("change", () => {
+            const apiStatus = document.getElementById("web-asst-api-status");
+            if (apiStatus) {
+                apiStatus.className = "web-inline-status";
+                apiStatus.textContent = "";
+            }
+            guardarConfigAsistenteWeb({}, "Modelo actualizado");
+        });
+    }
+
+    const eyeBtn = document.getElementById("btn-web-asst-eye");
+    if (eyeBtn) {
+        eyeBtn.addEventListener("click", () => {
+            const inp = document.getElementById("web-asst-api-key");
+            if (inp) inp.type = inp.type === "password" ? "text" : "password";
+        });
+    }
+
+    const refreshBtn = document.getElementById("btn-web-asst-refresh-models");
+    if (refreshBtn) {
+        refreshBtn.addEventListener("click", async () => {
+            const prov = document.getElementById("web-asst-api-provider")?.value || "gemini";
+            const currentModel = document.getElementById("web-asst-api-model")?.value || "";
+            const typedKey = (document.getElementById("web-asst-api-key")?.value || "").trim();
+            const statusEl = document.getElementById("web-asst-api-status");
+            if (statusEl) {
+                statusEl.className = "web-inline-status";
+                statusEl.textContent = "Consultando modelos disponibles...";
+            }
+            try {
+                const res = await fetch("/api/asistente/api/modelos", {
+                    method: "POST",
+                    headers: {
+                        "Content-Type": "application/json",
+                        "X-CSRF-Token": obtenerCsrfToken(),
+                    },
+                    body: JSON.stringify({ proveedor_api: prov, api_key: typedKey }),
+                });
+                const data = await res.json();
+                if (Array.isArray(data.models) && data.models.length > 0) {
+                    populateWebApiModels(prov, currentModel, data.models);
+                }
+                if (statusEl) {
+                    statusEl.className = `web-inline-status ${data.ok ? "is-ok" : "is-err"}`;
+                    statusEl.textContent = (data.ok ? "✓ " : "✕ ") + (data.detalle || "Modelos cargados.");
+                }
+                if (data.ok) {
+                    mostrarToast(data.live ? "✓ Lista de modelos cargada de la API" : "✓ Lista recomendada cargada");
+                }
+            } catch (e) {
+                if (statusEl) {
+                    statusEl.className = "web-inline-status is-err";
+                    statusEl.textContent = "✕ Error al consultar modelos.";
+                }
+            }
+        });
+    }
+
+    const testBtn = document.getElementById("btn-web-asst-test");
+    if (testBtn) {
+        testBtn.addEventListener("click", async () => {
+            const prov = document.getElementById("web-asst-api-provider")?.value || "gemini";
+            const model = document.getElementById("web-asst-api-model")?.value || "";
+            const keyInput = document.getElementById("web-asst-api-key");
+            const typedKey = (keyInput?.value || "").trim();
+            const statusEl = document.getElementById("web-asst-api-status");
+
+            testBtn.disabled = true;
+            if (statusEl) {
+                statusEl.className = "web-inline-status";
+                statusEl.textContent = "Guardando y verificando conexión...";
+            }
+
+            try {
+                const res = await fetch("/api/asistente/api/probar", {
+                    method: "POST",
+                    headers: {
+                        "Content-Type": "application/json",
+                        "X-CSRF-Token": obtenerCsrfToken(),
+                    },
+                    body: JSON.stringify({
+                        proveedor_api: prov,
+                        modelo_api: model,
+                        api_key: typedKey,
+                        guardar: true,
+                    }),
+                });
+                const data = await res.json();
+                if (typedKey && keyInput && res.ok) keyInput.value = "";
+                if (data?.asistente) {
+                    latestAssistantState = data.asistente;
+                    renderWebAssistantSettings(data.asistente);
+                }
+                if (statusEl) {
+                    statusEl.className = `web-inline-status ${data.ok ? "is-ok" : "is-err"}`;
+                    statusEl.textContent = (data.ok ? "✓ " : "✕ ") + (data.detalle || "Verificación completada.");
+                }
+                if (data.ok) {
+                    mostrarToast("✓ API lista para usar");
+                    const listRes = await fetch("/api/asistente/api/modelos", {
+                        method: "POST",
+                        headers: {
+                            "Content-Type": "application/json",
+                            "X-CSRF-Token": obtenerCsrfToken(),
+                        },
+                        body: JSON.stringify({ proveedor_api: prov, api_key: typedKey }),
+                    });
+                    const listData = await listRes.json();
+                    if (listData?.ok && Array.isArray(listData.models) && listData.models.length > 0) {
+                        populateWebApiModels(prov, model, listData.models);
+                    }
+                }
+                actualizarEstadoAsistente();
+            } catch (e) {
+                if (statusEl) {
+                    statusEl.className = "web-inline-status is-err";
+                    statusEl.textContent = "✕ Error de conexión al probar la API.";
+                }
+            } finally {
+                testBtn.disabled = false;
+            }
+        });
+    }
+
+    const clearKeyBtn = document.getElementById("btn-web-asst-clear-key");
+    if (clearKeyBtn) {
+        clearKeyBtn.addEventListener("click", async () => {
+            const keyInput = document.getElementById("web-asst-api-key");
+            const statusEl = document.getElementById("web-asst-api-status");
+            if (keyInput) keyInput.value = "";
+            if (statusEl) {
+                statusEl.className = "web-inline-status";
+                statusEl.textContent = "";
+            }
+            await guardarConfigAsistenteWeb({ clear_api_key: true }, "API key eliminada");
+        });
+    }
+}
+
 function inicializarAsistenteChat() {
     if (!HAS_ASSISTANT) return;
     const fab = document.getElementById("assistant-fab");
+    const widget = document.getElementById("assistant-widget");
     const closeBtn = document.getElementById("btn-chat-close");
+    const expandBtn = document.getElementById("btn-chat-expand");
+    const settingsBtn = document.getElementById("btn-chat-settings");
+    const engineBadge = document.getElementById("assistant-engine-badge");
     const form = document.getElementById("chat-form");
     const input = document.getElementById("chat-input");
     const clearBtn = document.getElementById("btn-chat-clear");
@@ -1272,18 +2640,65 @@ function inicializarAsistenteChat() {
     const topbarRamBtn = document.getElementById("btn-topbar-free-ram");
     const cancelShutBtn = document.getElementById("btn-cancel-shutdown");
     const chipsWrap = document.getElementById("chat-suggestions");
+    const bannerDlBtn = document.getElementById("btn-chat-banner-download");
+    const bannerCfgBtn = document.getElementById("btn-chat-banner-config");
+    const chatDlCancelBtn = document.getElementById("btn-chat-dl-cancel");
 
-    if (fab) {
-        fab.addEventListener("click", alternarAsistenteWidget);
+    if (fab) fab.addEventListener("click", alternarAsistenteWidget);
+    if (closeBtn) closeBtn.addEventListener("click", cerrarAsistenteWidget);
+    if (expandBtn && widget) {
+        expandBtn.addEventListener("click", () => {
+            widget.classList.toggle("is-expanded");
+        });
     }
-    if (closeBtn) {
-        closeBtn.addEventListener("click", cerrarAsistenteWidget);
+    if (settingsBtn) {
+        settingsBtn.addEventListener("click", () => abrirWebSettingsModal("assistant"));
+    }
+    if (engineBadge) {
+        engineBadge.addEventListener("click", (e) => {
+            e.stopPropagation();
+            const menu = document.getElementById("chat-engine-menu");
+            if (!menu || !latestAssistantState) {
+                abrirWebSettingsModal("assistant");
+                return;
+            }
+            const isHidden = menu.classList.contains("is-hidden");
+            if (isHidden) {
+                renderChatEngineMenu(latestAssistantState);
+                menu.classList.remove("is-hidden");
+                engineBadge.setAttribute("aria-expanded", "true");
+            } else {
+                cerrarChatEngineMenu();
+            }
+        });
+    }
+    document.addEventListener("click", (e) => {
+        const menu = document.getElementById("chat-engine-menu");
+        if (menu && !menu.classList.contains("is-hidden") && !e.target.closest("#chat-engine-menu, #assistant-engine-badge")) {
+            cerrarChatEngineMenu();
+        }
+    });
+    if (bannerDlBtn) {
+        bannerDlBtn.addEventListener("click", () => iniciarDescargaModeloWeb());
+    }
+    if (bannerCfgBtn) {
+        bannerCfgBtn.addEventListener("click", () => abrirWebSettingsModal("assistant"));
+    }
+    if (chatDlCancelBtn) {
+        chatDlCancelBtn.addEventListener("click", cancelarDescargaModeloWeb);
     }
 
     if (form && input) {
         form.addEventListener("submit", (e) => {
             e.preventDefault();
             enviarMensajeChat(input.value);
+        });
+        input.addEventListener("input", ajustarAlturaChatInput);
+        input.addEventListener("keydown", (e) => {
+            if (e.key === "Enter" && !e.shiftKey) {
+                e.preventDefault();
+                enviarMensajeChat(input.value);
+            }
         });
     }
 
@@ -1310,25 +2725,19 @@ function inicializarAsistenteChat() {
                             "Conversación reiniciada. ¿Qué necesitas que haga en tu PC?"
                         );
                     }
+                    if (chipsWrap) chipsWrap.classList.remove("is-compact");
                     mostrarToast("Chat limpiado");
                 })
                 .catch(() => {});
         });
     }
 
-    if (sleepBtn) {
-        sleepBtn.addEventListener("click", liberarMemoriaModeloIA);
-    }
-    if (topbarRamBtn) {
-        topbarRamBtn.addEventListener("click", liberarMemoriaModeloIA);
-    }
-
-    if (cancelShutBtn) {
-        cancelShutBtn.addEventListener("click", cancelarApagadoProgramadoUI);
-    }
+    if (sleepBtn) sleepBtn.addEventListener("click", liberarMemoriaModeloIA);
+    if (topbarRamBtn) topbarRamBtn.addEventListener("click", liberarMemoriaModeloIA);
+    if (cancelShutBtn) cancelShutBtn.addEventListener("click", cancelarApagadoProgramadoUI);
 
     actualizarEstadoAsistente();
-    setInterval(actualizarEstadoAsistente, 5000);
+    programarPollingAsistente(false);
 }
 
 // ============================================================
@@ -1342,6 +2751,8 @@ document.addEventListener("DOMContentLoaded", () => {
     aplicarLayout({ animate: false });
     inicializarControlesInterfaz();
     inicializarArrastreTarjetas();
+    inicializarGestosSwipe();
+    inicializarAjustesWeb();
     inicializarAsistenteChat();
     sincronizarPrefsDesdeServidor();
 
@@ -1359,7 +2770,7 @@ document.addEventListener("DOMContentLoaded", () => {
     if (btnToggle) {
         btnToggle.addEventListener("click", () => {
             procesosExpandidos = !procesosExpandidos;
-            btnToggle.textContent = procesosExpandidos ? "Ver menos (Top 3) ▴" : "Ver más (Top 10) ▾";
+            btnToggle.textContent = procesosExpandidos ? "Ver menos ▴" : "Ver más ▾";
             actualizarProcesos();
         });
     }

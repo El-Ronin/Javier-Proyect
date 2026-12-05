@@ -7,6 +7,7 @@ import re
 import secrets
 import socket
 import subprocess
+import tarfile
 import threading
 import time
 import urllib.error
@@ -20,7 +21,26 @@ from runtime_paths import get_ai_bin_dir, get_ai_models_dir, get_llama_server_pa
 from version import APP_VERSION
 
 LLAMA_CPP_API_LATEST = "https://api.github.com/repos/ggml-org/llama.cpp/releases/latest"
+LLAMA_CPP_API_RELEASES = "https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=20"
 LLAMA_ALLOWED_PREFIX = "https://github.com/ggml-org/llama.cpp/releases/download/"
+
+_LLAMA_EXCLUDE_TOKENS = (
+    "arm64",
+    "aarch64",
+    "macos",
+    "darwin",
+    "ubuntu",
+    "linux",
+    "cudart",
+    "xcframework",
+    "src",
+    "source",
+    ".sha256",
+    ".sig",
+    ".asc",
+)
+_LLAMA_GPU_BACKENDS = ("cuda", "rocm", "hip", "sycl", "vulkan", "openvino")
+_LLAMA_NON_CPU_BACKENDS = ("cuda", "rocm", "hip", "sycl", "openvino")
 
 DEFAULT_LOCAL_MODEL_ID = "qwen2.5-3b"
 
@@ -59,30 +79,54 @@ class DownloadCancelledError(Exception):
     pass
 
 
-def _extract_llama_release(payload: dict) -> tuple[str, str | None]:
-    if not isinstance(payload, dict):
-        raise ValueError("Respuesta de release de llama.cpp inválida.")
+def _pick_windows_llama_asset(assets: list[dict]) -> dict | None:
+    if not isinstance(assets, list):
+        return None
 
-    assets = payload.get("assets") or []
-    target_asset = None
-
+    candidates: list[tuple[int, dict]] = []
     for asset in assets:
+        if not isinstance(asset, dict):
+            continue
         name = (asset.get("name") or "").strip().lower()
-        if name.startswith("llama-") and name.endswith("-bin-win-cpu-x64.zip"):
-            target_asset = asset
-            break
+        if not name:
+            continue
+        is_zip = name.endswith(".zip")
+        is_tar = name.endswith(".tar.gz") or name.endswith(".tgz")
+        if not (is_zip or is_tar):
+            continue
+        if any(bad in name for bad in _LLAMA_EXCLUDE_TOKENS):
+            continue
+        if "win" not in name:
+            continue
+        if not any(arch in name for arch in ("x64", "x86_64", "amd64")):
+            continue
 
-    if not target_asset:
-        for asset in assets:
-            name = (asset.get("name") or "").strip().lower()
-            if name.startswith("llama-") and "win-avx2-x64" in name and name.endswith(".zip"):
-                target_asset = asset
-                break
+        has_gpu = any(b in name for b in _LLAMA_GPU_BACKENDS)
+        has_non_cpu_gpu = any(b in name for b in _LLAMA_NON_CPU_BACKENDS)
 
-    if not target_asset:
-        raise ValueError("No se encontró el binario de Windows CPU x64 en la release de llama.cpp.")
+        if "cpu" in name and not has_gpu:
+            prio = 1 if is_zip else 2
+        elif "avx2" in name and not has_gpu:
+            prio = 3
+        elif any(tok in name for tok in ("avx", "noavx", "openblas")) and "avx512" not in name and not has_gpu:
+            prio = 4
+        elif "vulkan" in name and not has_non_cpu_gpu:
+            prio = 5
+        elif "bin-win" in name and not has_gpu:
+            prio = 6
+        else:
+            continue
 
-    download_url = target_asset.get("browser_download_url")
+        candidates.append((prio, asset))
+
+    if not candidates:
+        return None
+    candidates.sort(key=lambda item: item[0])
+    return candidates[0][1]
+
+
+def _validate_llama_asset(asset: dict) -> tuple[str, str | None]:
+    download_url = asset.get("browser_download_url")
     if (
         not isinstance(download_url, str)
         or not download_url.startswith(LLAMA_ALLOWED_PREFIX)
@@ -93,13 +137,53 @@ def _extract_llama_release(payload: dict) -> tuple[str, str | None]:
         raise ValueError("URL de descarga de llama.cpp no permitida.")
 
     expected_sha256: str | None = None
-    digest_field = target_asset.get("digest")
+    digest_field = asset.get("digest")
     if isinstance(digest_field, str):
         m = re.fullmatch(r"sha256:([0-9a-fA-F]{64})", digest_field.strip())
         if m:
             expected_sha256 = m.group(1).lower()
 
     return download_url, expected_sha256
+
+
+def _extract_llama_release(payload: dict | list) -> tuple[str, str | None]:
+    if isinstance(payload, dict):
+        target_asset = _pick_windows_llama_asset(payload.get("assets") or [])
+        if not target_asset:
+            tag = payload.get("tag_name") or "latest"
+            sample = [str(a.get("name") or "") for a in (payload.get("assets") or [])[:12] if isinstance(a, dict)]
+            logging.getLogger("javier.ai_local").warning(
+                "Sin binario Windows x64 en release %s (assets: %s)", tag, sample
+            )
+            raise ValueError("No se encontró un binario compatible de Windows x64 en las releases recientes de llama.cpp.")
+        return _validate_llama_asset(target_asset)
+
+    if not isinstance(payload, list):
+        raise ValueError("Respuesta de release de llama.cpp inválida.")
+
+    stable_releases = [
+        r for r in payload
+        if isinstance(r, dict) and not r.get("draft") and not r.get("prerelease")
+    ]
+    pre_releases = [
+        r for r in payload
+        if isinstance(r, dict) and not r.get("draft") and r.get("prerelease")
+    ]
+
+    inspected: list[str] = []
+    for rel in stable_releases + pre_releases:
+        tag = str(rel.get("tag_name") or "?")
+        assets = rel.get("assets") or []
+        inspected.append(f"{tag}({len(assets)})")
+        target_asset = _pick_windows_llama_asset(assets)
+        if target_asset:
+            return _validate_llama_asset(target_asset)
+
+    logging.getLogger("javier.ai_local").warning(
+        "No se encontró binario Windows x64 en releases recientes de llama.cpp: %s",
+        ", ".join(inspected[:10]),
+    )
+    raise ValueError("No se encontró un binario compatible de Windows x64 en las releases recientes de llama.cpp.")
 
 
 def _safe_extract_llama_zip(zip_path: str, dest_dir: str) -> str:
@@ -151,6 +235,67 @@ def _safe_extract_llama_zip(zip_path: str, dest_dir: str) -> str:
     return server_exe
 
 
+def _safe_extract_llama_tar_gz(tar_path: str, dest_dir: str) -> str:
+    os.makedirs(dest_dir, exist_ok=True)
+    real_dest = os.path.realpath(dest_dir)
+
+    with tarfile.open(tar_path, "r:gz") as tf:
+        for member in tf.getmembers():
+            if member.isdir():
+                continue
+            if member.issym() or member.islnk() or not member.isreg():
+                raise ValueError(f"Entrada tar no permitida: {member.name}")
+            raw_name = member.name.replace("\\", "/")
+            if raw_name.startswith("/") or ":" in raw_name or ".." in raw_name.split("/"):
+                raise ValueError(f"Entrada tar no permitida: {member.name}")
+            candidate_target = os.path.realpath(os.path.join(real_dest, raw_name))
+            try:
+                common = os.path.commonpath([real_dest, candidate_target])
+            except ValueError as exc:
+                raise ValueError(f"Ruta tar inválida: {member.name}") from exc
+            if common != real_dest:
+                raise ValueError(f"Tar-slip detectado en entrada: {member.name}")
+
+            base = os.path.basename(raw_name)
+            if not base:
+                continue
+            ext = os.path.splitext(base)[1].lower()
+            if ext not in (".exe", ".dll"):
+                continue
+
+            out_path = os.path.realpath(os.path.join(real_dest, base))
+            if os.path.commonpath([real_dest, out_path]) != real_dest:
+                raise ValueError(f"Destino de extracción no permitido: {base}")
+
+            src = tf.extractfile(member)
+            if src is None:
+                continue
+            with src, open(out_path, "wb") as dst:
+                while True:
+                    chunk = src.read(65536)
+                    if not chunk:
+                        break
+                    dst.write(chunk)
+
+    server_exe = os.path.join(real_dest, "llama-server.exe")
+    if not os.path.isfile(server_exe):
+        raise ValueError("El archivo tar.gz de llama.cpp no contiene llama-server.exe.")
+
+    with open(server_exe, "rb") as f:
+        magic = f.read(2)
+    if magic != b"MZ":
+        raise ValueError("llama-server.exe extraído no es un ejecutable Windows válido (MZ).")
+
+    return server_exe
+
+
+def _safe_extract_llama_archive(archive_path: str, dest_dir: str) -> str:
+    low = archive_path.lower()
+    if low.endswith(".tar.gz") or low.endswith(".tgz"):
+        return _safe_extract_llama_tar_gz(archive_path, dest_dir)
+    return _safe_extract_llama_zip(archive_path, dest_dir)
+
+
 def _pick_loopback_port() -> int:
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     try:
@@ -179,6 +324,7 @@ class LocalLLMManager:
         self._shutting_down = False
 
         self._downloading = False
+        self._downloading_model: str | None = None
         self._cancel_event = threading.Event()
         self._download_thread: threading.Thread | None = None
         self._download_pct = 0
@@ -188,6 +334,10 @@ class LocalLLMManager:
 
         self._watchdog_thread: threading.Thread | None = None
         atexit.register(self.shutdown)
+
+    def clear_error(self) -> None:
+        with self._lock:
+            self._error = ""
 
     def _model_path(self, model_id: str) -> str:
         meta = LOCAL_MODELS.get(model_id) or LOCAL_MODELS[DEFAULT_LOCAL_MODEL_ID]
@@ -221,6 +371,7 @@ class LocalLLMManager:
                 self._running_model = None
             running_model = self._running_model if proc_alive else None
             downloading = self._downloading
+            downloading_model = self._downloading_model if downloading else None
             pct = self._download_pct
             stage = self._download_stage
             starting = self._starting
@@ -264,6 +415,7 @@ class LocalLLMManager:
             "download_pct": pct,
             "download_stage": stage,
             "downloading": downloading,
+            "downloading_model": downloading_model,
             "running_model": running_model,
             "selected_ready": selected_ready,
             "runtime_ready": runtime_ready,
@@ -340,62 +492,125 @@ class LocalLLMManager:
                     pass
             raise
 
+    def _fetch_llama_release_info(self) -> tuple[str, str | None]:
+        headers = {
+            "User-Agent": f"JAVIER-AI/{APP_VERSION}",
+            "Accept": "application/vnd.github+json",
+        }
+        last_exc: Exception | None = None
+        for url in (LLAMA_CPP_API_RELEASES, LLAMA_CPP_API_LATEST):
+            for attempt in range(2):
+                try:
+                    req = urllib.request.Request(url, headers=headers)
+                    with urllib.request.urlopen(req, timeout=20) as api_resp:
+                        payload = json.loads(api_resp.read().decode("utf-8", errors="replace"))
+                    return _extract_llama_release(payload)
+                except urllib.error.HTTPError as exc:
+                    last_exc = exc
+                    if exc.code in (403, 429):
+                        raise ValueError(
+                            "GitHub limitó temporalmente las consultas de descarga (HTTP "
+                            f"{exc.code}). Espera unos minutos e intenta de nuevo."
+                        ) from exc
+                    if exc.code == 404:
+                        raise ValueError("No se encontró la release de llama.cpp en GitHub (404).") from exc
+                    break
+                except (urllib.error.URLError, TimeoutError, socket.timeout) as exc:
+                    last_exc = exc
+                    if attempt == 0:
+                        time.sleep(0.8)
+                        continue
+                except Exception as exc:
+                    last_exc = exc
+                    break
+        if isinstance(last_exc, ValueError):
+            raise last_exc
+        raise RuntimeError(f"No se pudo consultar llama.cpp en GitHub: {last_exc}")
+
     def start_prepare_async(self, model_id: str = DEFAULT_LOCAL_MODEL_ID) -> dict:
         sel = model_id if model_id in LOCAL_MODELS else DEFAULT_LOCAL_MODEL_ID
         with self._lock:
             if self._downloading:
                 return {"ok": False, "message": "Ya hay una descarga en curso."}
             self._downloading = True
+            self._downloading_model = sel
             self._download_pct = 0
             self._download_stage = "Preparando descarga..."
             self._error = ""
             self._cancel_event.clear()
 
+        def _download_with_retry(url: str, dest: str, label: str, expected_sha256: str | None, min_bytes: int):
+            for attempt in range(2):
+                try:
+                    return self._download_file_with_cancel(
+                        url,
+                        dest,
+                        label,
+                        expected_sha256=expected_sha256,
+                        min_bytes=min_bytes,
+                    )
+                except urllib.error.HTTPError as exc:
+                    if exc.code in (403, 429):
+                        raise ValueError(
+                            f"Límite temporal de descarga alcanzado en {label} (HTTP {exc.code}). "
+                            "Intenta de nuevo en unos minutos."
+                        ) from exc
+                    if exc.code == 404:
+                        raise ValueError(f"No se encontró el archivo de {label} (HTTP 404).") from exc
+                    raise
+                except (urllib.error.URLError, TimeoutError, socket.timeout):
+                    if attempt == 0 and not (self._cancel_event.is_set() or self._shutting_down):
+                        time.sleep(1.0)
+                        continue
+                    raise
+
         def worker():
             try:
-                if not self.is_runtime_ready():
+                need_runtime = not self.is_runtime_ready()
+                need_model = not self.is_model_installed(sel)
+
+                if need_runtime:
                     with self._lock:
-                        self._download_stage = "Consultando motor llama.cpp..."
+                        self._download_stage = "Paso 1/2 · Consultando motor llama.cpp..."
                         self._download_pct = 0
-                    api_req = urllib.request.Request(
-                        LLAMA_CPP_API_LATEST,
-                        headers={
-                            "User-Agent": f"JAVIER-AI/{APP_VERSION}",
-                            "Accept": "application/vnd.github+json",
-                        },
+                    zip_url, zip_sha = self._fetch_llama_release_info()
+                    low_url = zip_url.lower()
+                    archive_name = (
+                        "llama-cpp-win.tar.gz"
+                        if (low_url.endswith(".tar.gz") or low_url.endswith(".tgz"))
+                        else "llama-cpp-win.zip"
                     )
-                    with urllib.request.urlopen(api_req, timeout=20) as api_resp:
-                        payload = json.loads(api_resp.read().decode("utf-8", errors="replace"))
-                    zip_url, zip_sha = _extract_llama_release(payload)
-                    zip_dest = os.path.join(get_ai_bin_dir(), "llama-cpp-win.zip")
-                    self._download_file_with_cancel(
+                    archive_dest = os.path.join(get_ai_bin_dir(), archive_name)
+                    step_label = "Paso 1/2 · Motor local (llama.cpp)" if need_model else "Motor local (llama.cpp)"
+                    _download_with_retry(
                         zip_url,
-                        zip_dest,
-                        "Motor local (llama.cpp)",
+                        archive_dest,
+                        step_label,
                         expected_sha256=zip_sha,
                         min_bytes=1024 * 1024,
                     )
                     with self._lock:
                         self._download_stage = "Extrayendo motor local..."
                     try:
-                        _safe_extract_llama_zip(zip_dest, get_ai_bin_dir())
+                        _safe_extract_llama_archive(archive_dest, get_ai_bin_dir())
                     finally:
-                        if os.path.exists(zip_dest):
+                        if os.path.exists(archive_dest):
                             try:
-                                os.remove(zip_dest)
+                                os.remove(archive_dest)
                             except OSError:
                                 pass
 
-                if not self.is_model_installed(sel):
+                if need_model:
                     meta = LOCAL_MODELS[sel]
                     model_dest = self._model_path(sel)
+                    model_label = f"Paso 2/2 · {meta['name']}" if need_runtime else meta["name"]
                     with self._lock:
                         self._download_pct = 0
-                        self._download_stage = f"Descargando {meta['name']}..."
-                    self._download_file_with_cancel(
+                        self._download_stage = f"Descargando {model_label}..."
+                    _download_with_retry(
                         meta["url"],
                         model_dest,
-                        meta["name"],
+                        model_label,
                         expected_sha256=None,
                         min_bytes=meta["min_bytes"],
                     )
@@ -423,6 +638,7 @@ class LocalLLMManager:
             finally:
                 with self._lock:
                     self._downloading = False
+                    self._downloading_model = None
 
         t = threading.Thread(target=worker, daemon=True, name="LocalLLMDownloadThread")
         self._download_thread = t
@@ -538,7 +754,7 @@ class LocalLLMManager:
         sel = model_id if model_id in LOCAL_MODELS else DEFAULT_LOCAL_MODEL_ID
         if not self.is_runtime_ready() or not self.is_model_installed(sel):
             raise RuntimeError(
-                "El modelo local aún no está descargado. Descárgalo desde la app de escritorio (Avanzado → Asistente J.A.V.I.E.R.)."
+                "El modelo local aún no está descargado. Descárgalo desde Ajustes → Asistente IA en este panel web (o desde la app de escritorio)."
             )
 
         with self._lock:

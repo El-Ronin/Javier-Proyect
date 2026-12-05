@@ -35,9 +35,10 @@ from plugins.portal import generate_key, is_valid_key
 from version import APP_VERSION, PORTAL_ORIGIN
 
 try:
-    from plugins.assistant import AssistantManager, sanitizar_config_asistente
+    from plugins.assistant import AssistantManager, LOCAL_MODELS, sanitizar_config_asistente
 except ImportError:
     AssistantManager = None
+    LOCAL_MODELS = {}
     sanitizar_config_asistente = None
 
 BUNDLE_DIR = get_bundle_dir()
@@ -262,28 +263,86 @@ def actualizar_tema_ui(theme):
     config["ui"] = prefs
     guardar_configuracion(config)
 
+def _normalizar_estado_asistente(raw_dict: dict) -> tuple[str, dict, dict]:
+    existing_key = str(raw_dict.get("api_key", "") or "").strip()
+    existing_keys: dict[str, str] = {}
+    raw_keys = raw_dict.get("api_keys")
+    if isinstance(raw_keys, dict):
+        for k, v in raw_keys.items():
+            if isinstance(v, str) and v.strip():
+                existing_keys[k] = v.strip()
+    old_prov = str(raw_dict.get("proveedor_api", "gemini") or "gemini").strip().lower()
+    if existing_key and old_prov and not existing_keys.get(old_prov):
+        existing_keys[old_prov] = existing_key
+
+    existing_models: dict[str, str] = {}
+    raw_models = raw_dict.get("api_models")
+    if isinstance(raw_models, dict):
+        for k, v in raw_models.items():
+            if isinstance(v, str) and v.strip():
+                existing_models[k] = v.strip()
+    old_model = str(raw_dict.get("modelo_api", "") or "").strip()
+    if old_model and old_prov and not existing_models.get(old_prov):
+        existing_models[old_prov] = old_model
+
+    return existing_key, existing_keys, existing_models
+
 def obtener_config_asistente():
     if sanitizar_config_asistente is None:
         return {"activo": False}
-    raw = config.get("asistente")
-    existing_key = raw.get("api_key", "") if isinstance(raw, dict) else ""
-    return sanitizar_config_asistente(raw, existing_key=existing_key)
+    with _config_lock:
+        raw = config.get("asistente")
+        raw_dict = raw if isinstance(raw, dict) else {}
+        existing_key, existing_keys, existing_models = _normalizar_estado_asistente(raw_dict)
+        return sanitizar_config_asistente(
+            raw_dict,
+            existing_key=existing_key,
+            existing_keys=existing_keys,
+            existing_models=existing_models,
+        )
 
 def actualizar_config_asistente(parcial):
     global config
     if sanitizar_config_asistente is None:
         return {"activo": False}
-    actual = config.get("asistente") if isinstance(config.get("asistente"), dict) else {}
-    combinado = dict(actual)
-    if isinstance(parcial, dict):
-        combinado.update(parcial)
-    sanitizado = sanitizar_config_asistente(
-        combinado,
-        existing_key=str(actual.get("api_key", "") or ""),
-    )
-    config["asistente"] = sanitizado
-    guardar_configuracion(config)
-    return sanitizado
+    with _config_lock:
+        actual = config.get("asistente") if isinstance(config.get("asistente"), dict) else {}
+        existing_key, existing_keys, existing_models = _normalizar_estado_asistente(actual)
+        combinado = dict(actual)
+        if isinstance(parcial, dict):
+            old_prov = str(actual.get("proveedor_api", "gemini") or "gemini").strip().lower()
+            new_prov = str(parcial.get("proveedor_api", old_prov) or old_prov).strip().lower()
+            old_model = str(actual.get("modelo_api", "") or "").strip()
+            new_model = str(parcial.get("modelo_api", "") or "").strip()
+            combinado.update(parcial)
+            if new_prov != old_prov:
+                if not str(parcial.get("api_key") or "").strip():
+                    combinado.pop("api_key", None)
+                if not new_model or new_model == old_model:
+                    combinado.pop("modelo_api", None)
+        sanitizado = sanitizar_config_asistente(
+            combinado,
+            existing_key=existing_key,
+            existing_keys=existing_keys,
+            existing_models=existing_models,
+        )
+        config["asistente"] = sanitizado
+        guardar_configuracion(config)
+        return sanitizado
+
+def _aplicar_cambio_config_asistente(parcial):
+    prev = obtener_config_asistente()
+    saved = actualizar_config_asistente(parcial if isinstance(parcial, dict) else {})
+    if asistente_disponible() and assistant_manager is not None:
+        if (
+            not saved.get("activo")
+            or saved.get("modo") != "local"
+            or saved.get("modelo_local") != prev.get("modelo_local")
+        ):
+            assistant_manager.local_llm.unload()
+        if saved.get("modelo_local") != prev.get("modelo_local"):
+            assistant_manager.local_llm.clear_error()
+    return saved
 
 _DOMINIO_TUNEL_RE = re.compile(r"^[A-Za-z0-9.-]{3,253}$")
 
@@ -887,6 +946,208 @@ def ruta_asistente_dormir():
         "status": "ok" if exito else "error",
         "detalle": mensaje,
         "asistente": assistant_manager.get_public_status(obtener_config_asistente()),
+    }), 200
+
+@app.route('/api/asistente/config', methods=['POST'])
+@requerir_login
+@requerir_csrf
+def ruta_asistente_config():
+    if not asistente_disponible():
+        return _respuesta_asistente_no_disponible()
+    datos = request.get_json(silent=True) or {}
+    if not isinstance(datos, dict):
+        return jsonify({"status": "error", "detalle": "Datos de configuración no válidos."}), 400
+    campos_permitidos = (
+        "activo",
+        "modo",
+        "modelo_local",
+        "inactividad_min",
+        "proveedor_api",
+        "modelo_api",
+        "api_key",
+        "clear_api_key",
+        "max_archivo_mb",
+    )
+    parcial = {k: datos[k] for k in campos_permitidos if k in datos}
+    saved = _aplicar_cambio_config_asistente(parcial)
+    return jsonify({
+        "status": "ok",
+        "asistente": assistant_manager.get_public_status(saved),
+    }), 200
+
+@app.route('/api/asistente/modelos/descargar', methods=['POST'])
+@requerir_login
+@requerir_csrf
+def ruta_asistente_descargar_modelo():
+    if not asistente_disponible():
+        return _respuesta_asistente_no_disponible()
+    datos = request.get_json(silent=True) or {}
+    target = str(datos.get("modelo_local") or "").strip() if isinstance(datos, dict) else ""
+    if target:
+        if target not in LOCAL_MODELS:
+            return jsonify({"status": "error", "detalle": "Modelo local no válido."}), 400
+        _aplicar_cambio_config_asistente({"modelo_local": target})
+    else:
+        target = obtener_config_asistente().get("modelo_local")
+    res = assistant_manager.local_llm.start_prepare_async(target)
+    estado = assistant_manager.get_public_status(obtener_config_asistente())
+    return jsonify({
+        "status": "ok" if res.get("ok") else "error",
+        "detalle": res.get("message", ""),
+        "asistente": estado,
+    }), (200 if res.get("ok") else 409)
+
+@app.route('/api/asistente/modelos/cancelar', methods=['POST'])
+@requerir_login
+@requerir_csrf
+def ruta_asistente_cancelar_descarga():
+    if not asistente_disponible():
+        return _respuesta_asistente_no_disponible()
+    res = assistant_manager.local_llm.cancel_download()
+    return jsonify({
+        "status": "ok",
+        "detalle": res.get("message", ""),
+        "asistente": assistant_manager.get_public_status(obtener_config_asistente()),
+    }), 200
+
+@app.route('/api/asistente/modelos/eliminar', methods=['POST'])
+@requerir_login
+@requerir_csrf
+def ruta_asistente_eliminar_modelo():
+    if not asistente_disponible():
+        return _respuesta_asistente_no_disponible()
+    datos = request.get_json(silent=True) or {}
+    target = str(datos.get("modelo_local") or "").strip() if isinstance(datos, dict) else ""
+    if not target:
+        target = obtener_config_asistente().get("modelo_local", "")
+    exito, mensaje = assistant_manager.local_llm.delete_model(target)
+    return jsonify({
+        "status": "ok" if exito else "error",
+        "detalle": mensaje,
+        "asistente": assistant_manager.get_public_status(obtener_config_asistente()),
+    }), (200 if exito else 400)
+
+@app.route('/api/asistente/api/probar', methods=['POST'])
+@requerir_login
+@requerir_csrf
+def ruta_asistente_probar_api():
+    if not asistente_disponible():
+        return _respuesta_asistente_no_disponible()
+    datos = request.get_json(silent=True) or {}
+    if not isinstance(datos, dict):
+        return jsonify({"status": "error", "ok": False, "detalle": "Solicitud no válida."}), 400
+    prov = str(datos.get("proveedor_api") or "").strip().lower()
+    typed_key = str(datos.get("api_key") or "").strip()
+    model = str(datos.get("modelo_api") or "").strip()
+    guardar = bool(datos.get("guardar", True))
+
+    if guardar:
+        parcial = {}
+        if prov:
+            parcial["proveedor_api"] = prov
+        if model:
+            parcial["modelo_api"] = model
+        if typed_key:
+            parcial["api_key"] = typed_key
+        if datos.get("activar_modo_api"):
+            parcial["modo"] = "api"
+        if parcial:
+            _aplicar_cambio_config_asistente(parcial)
+
+    cfg = obtener_config_asistente()
+    prov_eff = prov or cfg.get("proveedor_api", "gemini")
+    key_eff = typed_key or (cfg.get("api_keys") or {}).get(prov_eff, "") or (
+        cfg.get("api_key", "") if prov_eff == cfg.get("proveedor_api") else ""
+    )
+    model_eff = model or (cfg.get("api_models") or {}).get(prov_eff, "") or cfg.get("modelo_api", "")
+    res = assistant_manager.test_api_connection(prov_eff, key_eff, model_eff)
+    return jsonify({
+        "status": "ok" if res.get("ok") else "error",
+        "ok": bool(res.get("ok")),
+        "detalle": res.get("message", ""),
+        "asistente": assistant_manager.get_public_status(obtener_config_asistente()),
+    }), (200 if res.get("ok") else 400)
+
+@app.route('/api/asistente/api/modelos', methods=['POST'])
+@requerir_login
+@requerir_csrf
+def ruta_asistente_modelos_api():
+    if not asistente_disponible():
+        return _respuesta_asistente_no_disponible()
+    datos = request.get_json(silent=True) or {}
+    if not isinstance(datos, dict):
+        return jsonify({"status": "error", "ok": False, "models": [], "detalle": "Solicitud no válida."}), 400
+    prov = str(datos.get("proveedor_api") or "").strip().lower()
+    typed_key = str(datos.get("api_key") or "").strip()
+    cfg = obtener_config_asistente()
+    prov_eff = prov or cfg.get("proveedor_api", "gemini")
+    key_eff = typed_key or (cfg.get("api_keys") or {}).get(prov_eff, "") or (
+        cfg.get("api_key", "") if prov_eff == cfg.get("proveedor_api") else ""
+    )
+    res = assistant_manager.fetch_provider_models(prov_eff, key_eff)
+    return jsonify({
+        "status": "ok" if res.get("ok") else "error",
+        "ok": bool(res.get("ok")),
+        "live": bool(res.get("live")),
+        "models": res.get("models", []),
+        "default_model": res.get("default_model", ""),
+        "detalle": res.get("message", ""),
+    }), 200
+
+@app.route('/api/ajustes', methods=['GET', 'POST'])
+@requerir_login
+def ruta_ajustes_web():
+    if request.method == 'GET':
+        return jsonify({
+            "status": "ok",
+            "ajustes": obtener_ajustes_visuales(),
+            "version": APP_VERSION,
+            "variant": get_edition_variant(),
+            "has_assistant": asistente_disponible(),
+        }), 200
+
+    if not (_validar_mismo_origen() and _validar_csrf()):
+        return jsonify({"error": "Token CSRF inválido o solicitud de origen no permitido."}), 403
+
+    datos = request.get_json(silent=True) or {}
+    if not isinstance(datos, dict):
+        return jsonify({"status": "error", "detalle": "Datos no válidos."}), 400
+
+    payload = {}
+    if asistente_disponible() and "max_archivo_mb" in datos and datos.get("max_archivo_mb") is not None:
+        payload["max_archivo_mb"] = datos.get("max_archivo_mb")
+
+    new_pass = datos.get("new_password")
+    if isinstance(new_pass, str) and new_pass.strip():
+        cur_pass = str(datos.get("current_password") or "").strip()
+        hash_guardado = config.get("seguridad", {}).get("token_hash", "")
+        if not hash_guardado or not check_password_hash(hash_guardado, cur_pass):
+            return jsonify({"status": "error", "detalle": "La contraseña actual no es correcta."}), 400
+        payload["new_password"] = new_pass.strip()
+
+    if not payload:
+        return jsonify({
+            "status": "ok",
+            "ajustes": obtener_ajustes_visuales(),
+            "password_changed": False,
+            "relogin_required": False,
+        }), 200
+
+    res = actualizar_ajustes_visuales(payload)
+    if not res.get("ok"):
+        return jsonify({"status": "error", "detalle": res.get("message", "No se pudo guardar.")}), 400
+
+    pwd_changed = bool(res.get("password_changed"))
+    if pwd_changed:
+        if assistant_manager is not None:
+            assistant_manager.clear_session(session.get("chat_sid"))
+        session.clear()
+
+    return jsonify({
+        "status": "ok",
+        "ajustes": res.get("settings", obtener_ajustes_visuales()),
+        "password_changed": pwd_changed,
+        "relogin_required": pwd_changed,
     }), 200
 
 @app.route('/api/asistente/confirmar', methods=['POST'])

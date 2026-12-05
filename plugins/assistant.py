@@ -5,6 +5,7 @@ import secrets
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 from plugins.ai_local import DEFAULT_LOCAL_MODEL_ID, LOCAL_MODELS, LocalLLMManager
@@ -29,22 +30,33 @@ from plugins.system import (
 from plugins.telemetry import obtener_estado_sistema
 
 GEMINI_INTERACTIONS_URL = "https://generativelanguage.googleapis.com/v1/interactions"
+GEMINI_GENERATE_CONTENT_URL_TMPL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 
 API_PROVIDERS: dict[str, dict] = {
     "gemini": {
         "id": "gemini",
+        "short_name": "Gemini",
         "name": "Google Gemini (Gratis — Google AI Studio)",
         "key_url": "https://aistudio.google.com/apikey",
         "models_endpoint": "https://generativelanguage.googleapis.com/v1beta/models",
-        "default_model": "gemini-4-hydrogen",
+        "default_model": "gemini-3.8-flash",
         "models": [
-            {"id": "gemini-4-hydrogen", "name": "Gemini 4 Hydrogen (Recomendado · Rápido)"},
-            {"id": "gemini-3.5-flash-lite", "name": "Gemini 3.5 Flash-Lite (Ultra ligero)"},
-            {"id": "gemini-3.1-flash-lite", "name": "Gemini 3.1 Flash-Lite"},
+            {"id": "gemini-3.8-flash", "name": "Gemini 3.8 Flash (Recomendado · Gratis)"},
+            {"id": "gemini-4-hydrogen", "name": "Gemini 4 Hydrogen (Rápido · Gratis)"},
+            {"id": "gemini-3.6-flash", "name": "Gemini 3.6 Flash (Estable · Gratis)"},
+            {"id": "gemini-3.5-flash-lite", "name": "Gemini 3.5 Flash-Lite (Ultra ligero · Gratis)"},
+            {"id": "gemini-3.1-flash-lite", "name": "Gemini 3.1 Flash-Lite (Ligero · Gratis)"},
+            {"id": "gemini-2.5-flash", "name": "Gemini 2.5 Flash (Estable · Gratis)"},
+            {"id": "gemini-2.5-flash-lite", "name": "Gemini 2.5 Flash-Lite (Rápido · Gratis)"},
+            {"id": "gemini-4-neon", "name": "Gemini 4 Neon (Avanzado · Plan de pago)"},
+            {"id": "gemini-4-argon", "name": "Gemini 4 Argon (Razonamiento · Plan de pago)"},
+            {"id": "gemini-4-carbon", "name": "Gemini 4 Carbon (Máximo · Plan de pago)"},
+            {"id": "gemini-2.5-pro", "name": "Gemini 2.5 Pro"},
         ],
     },
     "groq": {
         "id": "groq",
+        "short_name": "Groq",
         "name": "Groq (Gratis — Ultra rápido)",
         "key_url": "https://console.groq.com/keys",
         "endpoint": "https://api.groq.com/openai/v1/chat/completions",
@@ -58,6 +70,7 @@ API_PROVIDERS: dict[str, dict] = {
     },
     "openrouter": {
         "id": "openrouter",
+        "short_name": "OpenRouter",
         "name": "OpenRouter (Modelos :free)",
         "key_url": "https://openrouter.ai/keys",
         "endpoint": "https://openrouter.ai/api/v1/chat/completions",
@@ -71,6 +84,7 @@ API_PROVIDERS: dict[str, dict] = {
     },
     "cerebras": {
         "id": "cerebras",
+        "short_name": "Cerebras",
         "name": "Cerebras (Gratis — Ultra rápido)",
         "key_url": "https://cloud.cerebras.ai/",
         "endpoint": "https://api.cerebras.ai/v1/chat/completions",
@@ -84,6 +98,7 @@ API_PROVIDERS: dict[str, dict] = {
     },
     "mistral": {
         "id": "mistral",
+        "short_name": "Mistral",
         "name": "Mistral AI (Tier gratuito — La Plateforme)",
         "key_url": "https://console.mistral.ai/api-keys",
         "endpoint": "https://api.mistral.ai/v1/chat/completions",
@@ -97,6 +112,7 @@ API_PROVIDERS: dict[str, dict] = {
     },
     "github": {
         "id": "github",
+        "short_name": "GitHub",
         "name": "GitHub Models (Gratis con cuenta GitHub)",
         "key_url": "https://github.com/settings/tokens",
         "endpoint": "https://models.inference.ai.azure.com/chat/completions",
@@ -109,6 +125,7 @@ API_PROVIDERS: dict[str, dict] = {
     },
     "openai": {
         "id": "openai",
+        "short_name": "OpenAI",
         "name": "OpenAI (ChatGPT API)",
         "key_url": "https://platform.openai.com/api-keys",
         "endpoint": "https://api.openai.com/v1/chat/completions",
@@ -122,6 +139,7 @@ API_PROVIDERS: dict[str, dict] = {
     },
     "deepseek": {
         "id": "deepseek",
+        "short_name": "DeepSeek",
         "name": "DeepSeek API",
         "key_url": "https://platform.deepseek.com/api_keys",
         "endpoint": "https://api.deepseek.com/chat/completions",
@@ -148,6 +166,24 @@ _SKIP_MODEL_KEYWORDS = (
     "lyria",
     "transcribe",
     "speech",
+)
+_GEMINI_SKIP_KEYWORDS = _SKIP_MODEL_KEYWORDS + (
+    "-image",
+    "image-",
+    "nano-banana",
+    "-live",
+    "live-",
+    "audio",
+    "computer-use",
+    "robotics",
+    "omni",
+    "genie",
+    "deep-research",
+    "antigravity",
+    "learnlm",
+    "vision",
+    "bisociate",
+    "tuning",
 )
 
 VALID_MODES = ("local", "api")
@@ -329,7 +365,23 @@ def mask_api_key(key: str) -> str:
     return f"{clean[:4]}••••{clean[-4:]}"
 
 
-def sanitizar_config_asistente(raw: dict | None, existing_key: str = "") -> dict:
+def _es_modelo_valido_para_proveedor(prov: str, model_id: str) -> bool:
+    if prov not in API_PROVIDERS:
+        return False
+    clean = str(model_id or "").strip()
+    if not clean or not _SAFE_MODEL_ID_RE.match(clean):
+        return False
+    valid_models = {m["id"] for m in API_PROVIDERS[prov]["models"]}
+    other_provider_models = _ALL_CURATED_MODEL_IDS - valid_models
+    return clean not in other_provider_models
+
+
+def sanitizar_config_asistente(
+    raw: dict | None,
+    existing_key: str = "",
+    existing_keys: dict | None = None,
+    existing_models: dict | None = None,
+) -> dict:
     raw = raw if isinstance(raw, dict) else {}
 
     modo = str(raw.get("modo", "local") or "local").strip().lower()
@@ -351,25 +403,54 @@ def sanitizar_config_asistente(raw: dict | None, existing_key: str = "") -> dict
     if proveedor not in API_PROVIDERS:
         proveedor = "gemini"
 
+    sanitized_models: dict[str, str] = {}
+    for source in (existing_models, raw.get("api_models")):
+        if isinstance(source, dict):
+            for k, v in source.items():
+                if k in API_PROVIDERS and isinstance(v, str) and _es_modelo_valido_para_proveedor(k, v):
+                    sanitized_models[k] = v.strip()
+
     provider_info = API_PROVIDERS[proveedor]
-    valid_models = [m["id"] for m in provider_info["models"]]
-    other_provider_models = _ALL_CURATED_MODEL_IDS - set(valid_models)
-    modelo_api = str(raw.get("modelo_api", provider_info["default_model"]) or "").strip()
-    if (
-        not modelo_api
-        or modelo_api in other_provider_models
-        or not _SAFE_MODEL_ID_RE.match(modelo_api)
-    ):
-        modelo_api = provider_info["default_model"]
+    raw_modelo = str(raw.get("modelo_api", "") or "").strip()
+    if _es_modelo_valido_para_proveedor(proveedor, raw_modelo):
+        modelo_api = raw_modelo
+    else:
+        modelo_api = sanitized_models.get(proveedor) or provider_info["default_model"]
+    sanitized_models[proveedor] = modelo_api
+
+    sanitized_keys: dict[str, str] = {}
+    if isinstance(existing_keys, dict):
+        for k, v in existing_keys.items():
+            if k in API_PROVIDERS and isinstance(v, str) and v.strip():
+                sanitized_keys[k] = v.strip()
+
+    raw_keys = raw.get("api_keys")
+    if isinstance(raw_keys, dict):
+        for k, v in raw_keys.items():
+            if k in API_PROVIDERS and isinstance(v, str):
+                clean_v = v.strip()
+                if clean_v:
+                    sanitized_keys[k] = clean_v
+                else:
+                    sanitized_keys.pop(k, None)
+
+    if existing_keys is None:
+        fallback_for_provider = sanitized_keys.get(proveedor) or (existing_key or "").strip()
+    else:
+        fallback_for_provider = sanitized_keys.get(proveedor, "")
 
     if raw.get("clear_api_key"):
         api_key = ""
+        sanitized_keys.pop(proveedor, None)
     elif "api_key" in raw and str(raw.get("api_key") or "").strip():
         api_key = str(raw.get("api_key")).strip()
-    elif "api_key" in raw and existing_key == "":
+        sanitized_keys[proveedor] = api_key
+    elif "api_key" in raw and not fallback_for_provider:
         api_key = ""
     else:
-        api_key = (existing_key or "").strip()
+        api_key = fallback_for_provider
+        if api_key:
+            sanitized_keys[proveedor] = api_key
 
     try:
         max_archivo_mb = int(raw.get("max_archivo_mb", DEFAULT_MAX_DOWNLOAD_MB))
@@ -385,6 +466,8 @@ def sanitizar_config_asistente(raw: dict | None, existing_key: str = "") -> dict
         "proveedor_api": proveedor,
         "modelo_api": modelo_api,
         "api_key": api_key,
+        "api_keys": sanitized_keys,
+        "api_models": sanitized_models,
         "max_archivo_mb": max_archivo_mb,
     }
 
@@ -710,8 +793,10 @@ def _execute_tool(
     return {"ok": False, "error": f"Herramienta desconocida: {name}"}, [], []
 
 
-def _format_http_error(provider: str, exc: urllib.error.HTTPError) -> str:
-    code = exc.code
+def _read_http_error_detail(exc: urllib.error.HTTPError) -> str:
+    cached = getattr(exc, "_javier_detail", None)
+    if cached is not None:
+        return cached
     detail = ""
     try:
         raw = exc.read().decode("utf-8", errors="replace")
@@ -722,13 +807,44 @@ def _format_http_error(provider: str, exc: urllib.error.HTTPError) -> str:
                 detail = str(err_obj.get("message") or "")
             elif isinstance(err_obj, str):
                 detail = err_obj
+        if not detail and raw.strip():
+            detail = raw.strip()[:260]
     except Exception:
         pass
+    try:
+        setattr(exc, "_javier_detail", detail)
+    except Exception:
+        pass
+    return detail
+
+
+def _format_http_error(provider: str, exc: urllib.error.HTTPError, model: str = "") -> str:
+    code = exc.code
+    detail = _read_http_error_detail(exc)
 
     if code in (401, 403):
-        return f"API key inválida o sin permisos en {provider}. Revisa la clave en Avanzado."
+        return f"API key inválida o sin permisos en {provider}. Revisa la clave en Ajustes → Asistente IA."
+    if code == 404:
+        target = f" '{model}'" if model else ""
+        return (
+            f"El modelo{target} no está disponible o fue retirado en {provider} (404). "
+            "Pulsa 'Cargar de la API' para elegir un modelo vigente."
+        )
     if code == 429:
+        low_d = detail.lower()
+        if "limit: 0" in low_d or "free_tier" in low_d or "quota" in low_d:
+            target = f" '{model}'" if model else ""
+            return (
+                f"El modelo{target} en {provider} no tiene cuota gratuita disponible o superó el límite (429). "
+                "Prueba con Gemini 3.8 Flash o Gemini 2.5 Flash."
+            )
         return f"Límite gratuito temporal alcanzado en {provider} (429). Intenta en unos segundos."
+    if code == 503:
+        target = f" en {model}" if model else ""
+        return (
+            f"{provider} reporta alta demanda temporal (503){target}. "
+            "Reintenta en unos segundos o cambia a otro modelo (ej. Gemini 3.8 Flash o Gemini 2.5 Flash)."
+        )
     if code == 400 and detail:
         return f"Solicitud rechazada por {provider}: {detail}"
     return f"Error HTTP {code} de {provider}{': ' + detail if detail else ''}"
@@ -747,6 +863,101 @@ def _gemini_post(api_key: str, body: dict, timeout: int = 45) -> dict:
     )
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return json.loads(resp.read().decode("utf-8", errors="replace"))
+
+
+def _gemini_post_with_retry(api_key: str, body: dict, timeout: int = 45) -> dict:
+    for attempt in range(3):
+        try:
+            return _gemini_post(api_key, body, timeout=timeout)
+        except urllib.error.HTTPError as exc:
+            _read_http_error_detail(exc)
+            if exc.code in (502, 503, 504) and attempt < 2:
+                time.sleep(1.0 * (attempt + 1))
+                continue
+            raise
+    raise RuntimeError("No se pudo completar la solicitud con Gemini.")
+
+
+def _should_fallback_to_generate_content(exc: Exception) -> bool:
+    if not isinstance(exc, urllib.error.HTTPError):
+        return False
+    _read_http_error_detail(exc)
+    return exc.code in (400, 404, 501)
+
+
+def _gemini_generate_content_post(api_key: str, model: str, body: dict, timeout: int = 45) -> dict:
+    safe_model = urllib.parse.quote((model or "").strip(), safe="._-")
+    url = GEMINI_GENERATE_CONTENT_URL_TMPL.format(model=safe_model)
+    data = json.dumps(body).encode("utf-8")
+    for attempt in range(3):
+        req = urllib.request.Request(
+            url,
+            data=data,
+            method="POST",
+            headers={
+                "x-goog-api-key": api_key,
+                "Content-Type": "application/json",
+            },
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                return json.loads(resp.read().decode("utf-8", errors="replace"))
+        except urllib.error.HTTPError as exc:
+            _read_http_error_detail(exc)
+            if exc.code in (502, 503, 504) and attempt < 2:
+                time.sleep(1.0 * (attempt + 1))
+                continue
+            raise
+    raise RuntimeError("No se pudo completar la solicitud con Gemini.")
+
+
+def _extract_generate_content_text(parts: list[dict]) -> str:
+    chunks: list[str] = []
+    for part in parts or []:
+        if not isinstance(part, dict):
+            continue
+        if part.get("thought"):
+            continue
+        txt = part.get("text")
+        if isinstance(txt, str) and txt:
+            chunks.append(txt)
+    return "\n".join(chunks).strip()
+
+
+def _gemini_model_sort_key(model_id: str) -> tuple:
+    low = model_id.lower()
+    if low.startswith("gemini-4"):
+        gen_rank = 0
+    elif low.startswith("gemini-3.8"):
+        gen_rank = 1
+    elif low.startswith("gemini-3.6"):
+        gen_rank = 2
+    elif low.startswith("gemini-3.5"):
+        gen_rank = 3
+    elif low.startswith("gemini-3.1"):
+        gen_rank = 4
+    elif low.startswith("gemini-3"):
+        gen_rank = 5
+    elif low.startswith("gemini-2.5"):
+        gen_rank = 6
+    elif low.startswith("gemini-2.0") or low.startswith("gemini-2"):
+        gen_rank = 7
+    elif low.startswith("gemma-4"):
+        gen_rank = 8
+    elif low.startswith("gemma-3"):
+        gen_rank = 9
+    else:
+        gen_rank = 10
+
+    tier_rank = 2
+    if "hydrogen" in low or "flash-lite" in low:
+        tier_rank = 0
+    elif "flash" in low or "argon" in low:
+        tier_rank = 1
+    elif "neon" in low or "pro" in low or "carbon" in low:
+        tier_rank = 3
+
+    return (gen_rank, tier_rank, low)
 
 
 def _extract_gemini_text(steps: list[dict]) -> str:
@@ -855,10 +1066,18 @@ class AssistantManager:
     def get_public_status(self, raw_cfg: dict | None) -> dict:
         self.file_store.prune()
         self.pending_actions.prune()
-        cfg = sanitizar_config_asistente(raw_cfg, existing_key=(raw_cfg or {}).get("api_key", ""))
+        raw_dict = raw_cfg if isinstance(raw_cfg, dict) else {}
+        cfg = sanitizar_config_asistente(
+            raw_dict,
+            existing_key=str(raw_dict.get("api_key", "") or ""),
+            existing_keys=raw_dict.get("api_keys") if isinstance(raw_dict.get("api_keys"), dict) else None,
+            existing_models=raw_dict.get("api_models") if isinstance(raw_dict.get("api_models"), dict) else None,
+        )
         local_state = self.local_llm.get_state(cfg["modelo_local"])
         provider_info = API_PROVIDERS[cfg["proveedor_api"]]
         has_key = bool(cfg["api_key"])
+        api_keys = cfg.get("api_keys") or {}
+        api_models = cfg.get("api_models") or {}
 
         if not cfg["activo"]:
             engine_label = "Desactivado"
@@ -868,8 +1087,30 @@ class AssistantManager:
             engine_label = f"Local · {model_meta.get('id', cfg['modelo_local'])}"
             ready = bool(local_state.get("selected_ready"))
         else:
-            engine_label = f"API · {provider_info['id'].capitalize()} ({cfg['modelo_api']})"
+            engine_label = f"API · {provider_info.get('short_name', provider_info['id'].capitalize())} ({cfg['modelo_api']})"
             ready = has_key
+
+        providers_public = []
+        for p in API_PROVIDERS.values():
+            pkey = api_keys.get(p["id"], "")
+            if not pkey and p["id"] == cfg["proveedor_api"]:
+                pkey = cfg["api_key"]
+            saved_model = api_models.get(p["id"]) or (
+                cfg["modelo_api"] if p["id"] == cfg["proveedor_api"] else p["default_model"]
+            )
+            providers_public.append(
+                {
+                    "id": p["id"],
+                    "short_name": p.get("short_name", p["id"].capitalize()),
+                    "name": p["name"],
+                    "key_url": p["key_url"],
+                    "default_model": p["default_model"],
+                    "saved_model": saved_model,
+                    "models": p["models"],
+                    "has_key": bool(pkey),
+                    "key_masked": mask_api_key(pkey),
+                }
+            )
 
         return {
             "activo": cfg["activo"],
@@ -880,20 +1121,12 @@ class AssistantManager:
             "modelo_api": cfg["modelo_api"],
             "has_api_key": has_key,
             "api_key_masked": mask_api_key(cfg["api_key"]),
+            "saved_providers": [p["id"] for p in providers_public if p["has_key"]],
             "max_archivo_mb": cfg["max_archivo_mb"],
             "ready": ready,
             "engine_label": engine_label,
             "local": local_state,
-            "providers": [
-                {
-                    "id": p["id"],
-                    "name": p["name"],
-                    "key_url": p["key_url"],
-                    "default_model": p["default_model"],
-                    "models": p["models"],
-                }
-                for p in API_PROVIDERS.values()
-            ],
+            "providers": providers_public,
             "apagado_programado": obtener_apagado_programado(),
         }
 
@@ -969,24 +1202,30 @@ class AssistantManager:
                     discovered.append(str(item["id"]).strip())
 
         curated_ids = {m["id"] for m in base_models}
+        skip_keywords = _GEMINI_SKIP_KEYWORDS if prov == "gemini" else _SKIP_MODEL_KEYWORDS
         extras: list[str] = []
         seen = set(curated_ids)
         for mid in discovered:
             if not mid or mid in seen or not _SAFE_MODEL_ID_RE.match(mid):
                 continue
             low = mid.lower()
-            if any(skip in low for skip in _SKIP_MODEL_KEYWORDS):
+            if any(skip in low for skip in skip_keywords):
                 continue
             seen.add(mid)
             extras.append(mid)
 
         if prov == "openrouter":
             extras.sort(key=lambda x: (0 if x.endswith(":free") else 1, x))
+            extra_limit = 30
+        elif prov == "gemini":
+            extras.sort(key=_gemini_model_sort_key)
+            extra_limit = 40
         else:
             extras.sort()
+            extra_limit = 25
 
         merged = list(base_models)
-        for mid in extras[:25]:
+        for mid in extras[:extra_limit]:
             merged.append({"id": mid, "name": mid})
 
         return {
@@ -1012,19 +1251,36 @@ class AssistantManager:
 
         try:
             if prov == "gemini":
-                resp = _gemini_post(
-                    key,
-                    {
-                        "model": selected_model,
-                        "store": False,
-                        "input": "Responde únicamente: OK",
-                    },
-                    timeout=20,
-                )
-                txt = _extract_gemini_text(resp.get("steps") or [])
-                if not txt and not resp.get("id"):
-                    return {"ok": False, "message": "Gemini respondió sin contenido válido."}
-                return {"ok": True, "message": f"Conexión verificada con {selected_model}."}
+                try:
+                    resp = _gemini_post_with_retry(
+                        key,
+                        {
+                            "model": selected_model,
+                            "store": False,
+                            "input": "Responde únicamente: OK",
+                        },
+                        timeout=20,
+                    )
+                    txt = _extract_gemini_text(resp.get("steps") or [])
+                    if not txt and not resp.get("id"):
+                        return {"ok": False, "message": "Gemini respondió sin contenido válido."}
+                    return {"ok": True, "message": f"Conexión verificada con {selected_model}."}
+                except urllib.error.HTTPError as exc:
+                    if not _should_fallback_to_generate_content(exc):
+                        raise
+                    gc_resp = _gemini_generate_content_post(
+                        key,
+                        selected_model,
+                        {
+                            "contents": [{"role": "user", "parts": [{"text": "Responde únicamente: OK"}]}],
+                            "generationConfig": {"maxOutputTokens": 24, "temperature": 0},
+                        },
+                        timeout=20,
+                    )
+                    cands = gc_resp.get("candidates") or []
+                    if not cands:
+                        return {"ok": False, "message": "Gemini respondió sin contenido válido."}
+                    return {"ok": True, "message": f"Conexión verificada con {selected_model}."}
 
             resp = _openai_post(
                 prov_info["endpoint"],
@@ -1043,9 +1299,136 @@ class AssistantManager:
                 return {"ok": False, "message": f"{prov_info['name']} no devolvió respuesta."}
             return {"ok": True, "message": f"Conexión verificada con {selected_model}."}
         except urllib.error.HTTPError as exc:
-            return {"ok": False, "message": _format_http_error(prov_info["name"], exc)}
+            return {"ok": False, "message": _format_http_error(prov_info["name"], exc, model=selected_model)}
         except Exception as exc:
             return {"ok": False, "message": f"No se pudo conectar con {prov_info['name']}: {exc}"}
+
+    def _run_gemini_generate_content(
+        self,
+        api_key: str,
+        model: str,
+        history: list[dict],
+        user_message: str,
+        session_id: str = "",
+        max_file_bytes: int | None = None,
+    ) -> tuple[str, list[dict], list[dict], list[str]]:
+        contents: list[dict] = []
+        for msg in history:
+            role = "user" if msg["role"] == "user" else "model"
+            contents.append({"role": role, "parts": [{"text": msg["content"]}]})
+        contents.append({"role": "user", "parts": [{"text": user_message}]})
+
+        attachments: list[dict] = []
+        actions: list[dict] = []
+        tools_used: list[str] = []
+        use_system_and_tools = True
+
+        for _ in range(4):
+            if use_system_and_tools:
+                req_body: dict = {
+                    "contents": list(contents),
+                    "systemInstruction": {"parts": [{"text": SYSTEM_PROMPT}]},
+                    "tools": [{"functionDeclarations": TOOL_SCHEMAS}],
+                }
+            else:
+                inline_contents = json.loads(json.dumps(contents))
+                if inline_contents and inline_contents[0].get("role") == "user":
+                    first_parts = inline_contents[0].get("parts") or []
+                    if first_parts and isinstance(first_parts[0], dict) and "text" in first_parts[0]:
+                        first_parts[0]["text"] = f"{SYSTEM_PROMPT}\n\nUsuario: {first_parts[0]['text']}"
+                req_body = {"contents": inline_contents}
+
+            try:
+                resp = _gemini_generate_content_post(api_key, model, req_body, timeout=50)
+            except urllib.error.HTTPError as exc:
+                _read_http_error_detail(exc)
+                if use_system_and_tools and exc.code == 400:
+                    use_system_and_tools = False
+                    inline_contents = json.loads(json.dumps(contents))
+                    if inline_contents and inline_contents[0].get("role") == "user":
+                        first_parts = inline_contents[0].get("parts") or []
+                        if first_parts and isinstance(first_parts[0], dict) and "text" in first_parts[0]:
+                            first_parts[0]["text"] = f"{SYSTEM_PROMPT}\n\nUsuario: {first_parts[0]['text']}"
+                    resp = _gemini_generate_content_post(
+                        api_key,
+                        model,
+                        {"contents": inline_contents},
+                        timeout=50,
+                    )
+                else:
+                    raise
+
+            candidates = resp.get("candidates") or []
+            if not candidates:
+                return "No obtuve respuesta del modelo.", attachments, actions, tools_used
+
+            model_content = candidates[0].get("content") or {}
+            parts = model_content.get("parts") or []
+            fn_calls = [p.get("functionCall") for p in parts if isinstance(p, dict) and p.get("functionCall")]
+
+            if fn_calls:
+                contents.append({"role": "model", "parts": parts})
+                response_parts: list[dict] = []
+                for fc in fn_calls:
+                    tname = str(fc.get("name") or "")
+                    targs = fc.get("args") if isinstance(fc.get("args"), dict) else {}
+                    tools_used.append(tname)
+                    result, new_atts, new_acts = _execute_tool(
+                        tname,
+                        targs,
+                        self.file_store,
+                        pending_actions=self.pending_actions,
+                        session_id=session_id,
+                        max_file_bytes=max_file_bytes,
+                    )
+                    attachments.extend(new_atts)
+                    actions.extend(new_acts)
+                    response_parts.append(
+                        {
+                            "functionResponse": {
+                                "name": tname,
+                                "response": {"result": result},
+                            }
+                        }
+                    )
+                contents.append({"role": "user", "parts": response_parts})
+                continue
+
+            reply_text = _extract_generate_content_text(parts)
+            inline = _extract_inline_tool_call(reply_text)
+            if inline:
+                tname, targs = inline
+                tools_used.append(tname)
+                result, new_atts, new_acts = _execute_tool(
+                    tname,
+                    targs,
+                    self.file_store,
+                    pending_actions=self.pending_actions,
+                    session_id=session_id,
+                    max_file_bytes=max_file_bytes,
+                )
+                attachments.extend(new_atts)
+                actions.extend(new_acts)
+                contents.append({"role": "model", "parts": [{"text": reply_text}]})
+                contents.append(
+                    {
+                        "role": "user",
+                        "parts": [
+                            {
+                                "text": (
+                                    f"Resultado de la herramienta '{tname}': "
+                                    f"{json.dumps(result, ensure_ascii=False)}. "
+                                    "Ahora responde al usuario de forma breve y clara en español."
+                                )
+                            }
+                        ],
+                    }
+                )
+                continue
+
+            return reply_text or "Listo.", attachments, actions, tools_used
+
+        return "Completé las acciones solicitadas.", attachments, actions, tools_used
 
     def _run_gemini(
         self,
@@ -1076,18 +1459,31 @@ class AssistantManager:
         actions: list[dict] = []
         tools_used: list[str] = []
 
-        for _ in range(4):
-            resp = _gemini_post(
-                api_key,
-                {
-                    "model": model,
-                    "store": False,
-                    "system_instruction": SYSTEM_PROMPT,
-                    "input": list(steps_history),
-                    "tools": _GEMINI_TOOLS,
-                },
-                timeout=50,
-            )
+        for round_idx in range(4):
+            try:
+                resp = _gemini_post_with_retry(
+                    api_key,
+                    {
+                        "model": model,
+                        "store": False,
+                        "system_instruction": SYSTEM_PROMPT,
+                        "input": list(steps_history),
+                        "tools": _GEMINI_TOOLS,
+                    },
+                    timeout=50,
+                )
+            except urllib.error.HTTPError as exc:
+                if round_idx == 0 and _should_fallback_to_generate_content(exc):
+                    return self._run_gemini_generate_content(
+                        api_key,
+                        model,
+                        history,
+                        user_message,
+                        session_id=session_id,
+                        max_file_bytes=max_file_bytes,
+                    )
+                raise
+
             returned_steps = resp.get("steps") or []
             steps_history.extend(returned_steps)
 
@@ -1222,11 +1618,17 @@ class AssistantManager:
         return "Completé las acciones solicitadas.", attachments, actions, tools_used
 
     def chat(self, session_id: str, user_message: str, raw_cfg: dict | None) -> dict:
-        cfg = sanitizar_config_asistente(raw_cfg, existing_key=(raw_cfg or {}).get("api_key", ""))
+        raw_dict = raw_cfg if isinstance(raw_cfg, dict) else {}
+        cfg = sanitizar_config_asistente(
+            raw_dict,
+            existing_key=str(raw_dict.get("api_key", "") or ""),
+            existing_keys=raw_dict.get("api_keys") if isinstance(raw_dict.get("api_keys"), dict) else None,
+            existing_models=raw_dict.get("api_models") if isinstance(raw_dict.get("api_models"), dict) else None,
+        )
         if not cfg["activo"]:
             return {
                 "status": "error",
-                "reply": "El Asistente J.A.V.I.E.R. está desactivado. Actívalo en la app de escritorio (Avanzado → Asistente J.A.V.I.E.R.).",
+                "reply": "El Asistente J.A.V.I.E.R. está desactivado. Actívalo desde Ajustes → Asistente IA en este panel web.",
                 "attachments": [],
                 "actions": [],
                 "tools_used": [],
@@ -1245,7 +1647,7 @@ class AssistantManager:
                     "status": "error",
                     "reply": (
                         "El modelo local aún no está descargado. "
-                        "Abre J.A.V.I.E.R. en tu PC → Avanzado → Asistente J.A.V.I.E.R. y pulsa 'Descargar modelo' "
+                        "Abre Ajustes → Asistente IA aquí mismo en el panel web y pulsa 'Descargar' "
                         "(o elige una API gratuita como Gemini)."
                     ),
                     "attachments": [],
@@ -1302,7 +1704,7 @@ class AssistantManager:
                 "status": "error",
                 "reply": (
                     f"Falta tu API key de {prov_info['name']}. "
-                    "Pégala en la app de escritorio (Avanzado → Asistente J.A.V.I.E.R.) o cambia a Modelo Local."
+                    "Pégala desde Ajustes → Asistente IA en este panel web o cambia a Modelo Local."
                 ),
                 "attachments": [],
                 "actions": [],
@@ -1345,7 +1747,7 @@ class AssistantManager:
         except urllib.error.HTTPError as exc:
             return {
                 "status": "error",
-                "reply": _format_http_error(prov_info["name"], exc),
+                "reply": _format_http_error(prov_info["name"], exc, model=model),
                 "attachments": [],
                 "actions": [],
                 "tools_used": [],

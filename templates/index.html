@@ -67,6 +67,14 @@
                 <span class="btn-icon-label">Personalizar</span>
             </button>
 
+            <button type="button" id="btn-settings" class="btn-icon" title="Configuración de IA, modelos, APIs y seguridad" aria-label="Ajustes">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <circle cx="12" cy="12" r="3"></circle>
+                    <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.79 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+                </svg>
+                <span class="btn-icon-label">Ajustes</span>
+            </button>
+
             {% if has_assistant %}
             <button type="button" id="btn-topbar-free-ram" class="btn-icon btn-icon-ram is-hidden" title="Liberar memoria RAM del modelo IA local" aria-label="Liberar memoria del modelo">
                 <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -121,6 +129,9 @@
                             <circle cx="5" cy="8" r="1.25"></circle><circle cx="11" cy="8" r="1.25"></circle>
                             <circle cx="5" cy="12.5" r="1.25"></circle><circle cx="11" cy="12.5" r="1.25"></circle>
                         </svg>
+                    </span>
+                    <span class="card-title-icon" aria-hidden="true">
+                        <svg viewBox="0 0 24 24"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline></svg>
                     </span>
                     <h2>Estado del Sistema</h2>
                     <span class="pin-badge">Fijada</span>
@@ -188,6 +199,9 @@
                             <circle cx="5" cy="12.5" r="1.25"></circle><circle cx="11" cy="12.5" r="1.25"></circle>
                         </svg>
                     </span>
+                    <span class="card-title-icon" aria-hidden="true">
+                        <svg viewBox="0 0 24 24"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path></svg>
+                    </span>
                     <h2>Multimedia & Audio</h2>
                     <span class="pin-badge">Fijada</span>
                 </div>
@@ -213,7 +227,7 @@
                             <svg viewBox="0 0 24 24"><polygon points="19 20 9 12 19 4 19 20"></polygon><line x1="5" y1="19" x2="5" y2="5"></line></svg>
                             <span>Ant</span>
                         </button>
-                        <button type="button" onclick="enviar('/api/media/play_pause')">
+                        <button type="button" class="btn-media-play" onclick="enviar('/api/media/play_pause')">
                             <svg viewBox="0 0 24 24"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>
                             <span>Play</span>
                         </button>
@@ -251,6 +265,9 @@
                             <circle cx="5" cy="12.5" r="1.25"></circle><circle cx="11" cy="12.5" r="1.25"></circle>
                         </svg>
                     </span>
+                    <span class="card-title-icon" aria-hidden="true">
+                        <svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"></rect><rect x="9" y="9" width="6" height="6"></rect><line x1="9" y1="1" x2="9" y2="4"></line><line x1="15" y1="1" x2="15" y2="4"></line><line x1="9" y1="20" x2="9" y2="23"></line><line x1="15" y1="20" x2="15" y2="23"></line></svg>
+                    </span>
                     <h2>Procesos Activos</h2>
                     <span class="pin-badge">Fijada</span>
                 </div>
@@ -284,7 +301,7 @@
                     </div>
 
                     <button id="btn-toggle-procesos" class="btn-expand-processes" type="button">
-                        Ver más (Top 10) ▾
+                        Ver más ▾
                     </button>
                 </div>
             </div>
@@ -300,6 +317,9 @@
                             <circle cx="5" cy="8" r="1.25"></circle><circle cx="11" cy="8" r="1.25"></circle>
                             <circle cx="5" cy="12.5" r="1.25"></circle><circle cx="11" cy="12.5" r="1.25"></circle>
                         </svg>
+                    </span>
+                    <span class="card-title-icon" aria-hidden="true">
+                        <svg viewBox="0 0 24 24"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"></path><line x1="12" y1="2" x2="12" y2="12"></line></svg>
                     </span>
                     <h2>Gestión de Sistema</h2>
                     <span class="pin-badge">Fijada</span>
@@ -482,7 +502,10 @@
             </div>
             <ul class="modal-list">
                 {% if has_assistant %}
-                <li><strong>Asistente J.A.V.I.E.R. (burbuja flotante):</strong> Pulsa el botón flotante en la esquina inferior derecha para pedir archivos, cerrar apps, programar un apagado o liberar la memoria RAM del modelo local.</li>
+                <li><strong>Asistente J.A.V.I.E.R.:</strong> Pulsa el botón flotante en la esquina inferior derecha para pedir archivos, cerrar apps, programar un apagado o liberar la memoria RAM del modelo local.</li>
+                <li><strong>Ajustes remotos:</strong> Desde el botón <em>Ajustes</em> en la barra superior (o el engranaje del chat) puedes descargar modelos locales, cambiar de API, elegir modelos de Gemini/Groq/OpenRouter y cambiar tu contraseña sin tocar el PC.</li>
+                {% else %}
+                <li><strong>Ajustes:</strong> Cambia tu contraseña de acceso remoto de forma segura desde la barra superior.</li>
                 {% endif %}
                 <li><strong>Personalizar:</strong> Cambia el color de acento, modo oscuro/claro/automático, densidad, efecto cristal, columnas y qué tarjetas mostrar.</li>
                 <li><strong>Arrastrar o ↑ / ↓:</strong> Reordena las tarjetas con transiciones fluidas en PC y celular.</li>
@@ -493,24 +516,178 @@
         </div>
     </div>
 
+    <!-- Modal de Ajustes Remotos (IA, Modelos, APIs y Seguridad) -->
+    <div id="web-settings-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="web-settings-title">
+        <div class="modal-card web-settings-card">
+            <div class="modal-grab-pill" aria-hidden="true"></div>
+            <div class="modal-header">
+                <div class="web-settings-title-group">
+                    <h3 id="web-settings-title">Ajustes de J.A.V.I.E.R.</h3>
+                    <span class="web-settings-sub">Control remoto desde cualquier dispositivo</span>
+                </div>
+                <button type="button" id="btn-close-settings" class="btn-card-ctrl" aria-label="Cerrar ajustes">
+                    <svg viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+                </button>
+            </div>
+
+            {% if has_assistant %}
+            <div class="settings-tabs" role="tablist">
+                <button type="button" class="settings-tab-btn is-active" data-settings-tab="assistant" role="tab" aria-selected="true">Asistente IA</button>
+                <button type="button" class="settings-tab-btn" data-settings-tab="general" role="tab" aria-selected="false">General y Seguridad</button>
+            </div>
+            {% endif %}
+
+            <div class="web-settings-body">
+                {% if has_assistant %}
+                <section id="settings-panel-assistant" class="settings-tab-panel is-active">
+                    <label class="toggle-row">
+                        <span>Activar Asistente J.A.V.I.E.R.</span>
+                        <input type="checkbox" id="web-sw-assistant-active" class="toggle-switch" checked>
+                    </label>
+
+                    <div class="pref-group">
+                        <span class="pref-label">Motor del Asistente</span>
+                        <div class="segmented" role="group" aria-label="Modo del asistente">
+                            <button type="button" class="seg-btn is-active" data-web-asst-mode="local">IA Local</button>
+                            <button type="button" class="seg-btn" data-web-asst-mode="api">API Externa</button>
+                        </div>
+                    </div>
+
+                    <!-- Subpanel Modo Local -->
+                    <div id="web-asst-local-panel" class="web-asst-subpanel">
+                        <div class="web-asst-status-row">
+                            <span id="web-asst-local-status" class="web-status-pill is-muted">Comprobando estado...</span>
+                            <button type="button" id="btn-web-asst-unload" class="btn-ram-free" disabled>Liberar RAM ahora</button>
+                        </div>
+
+                        <div id="web-asst-dl-wrap" class="web-dl-box is-hidden">
+                            <div class="web-dl-head">
+                                <span id="web-asst-dl-text" class="web-dl-text">Preparando descarga...</span>
+                                <span id="web-asst-dl-pct" class="web-dl-pct">0%</span>
+                            </div>
+                            <div class="progress-bg">
+                                <div id="web-asst-dl-bar" class="progress-fill progress-cpu" style="width: 0%;"></div>
+                            </div>
+                            <div class="web-dl-foot">
+                                <button type="button" id="btn-web-asst-cancel-dl" class="btn-kill">Cancelar descarga</button>
+                            </div>
+                        </div>
+
+                        <div class="pref-group">
+                            <span class="pref-label">Modelos Locales 1B–3B</span>
+                            <div id="web-local-models-list" class="local-model-cards">
+                                <p class="process-empty">Cargando catálogo de modelos...</p>
+                            </div>
+                        </div>
+
+                        <div class="pref-group">
+                            <label class="pref-label" for="web-asst-idle-min">Liberar RAM automáticamente</label>
+                            <select id="web-asst-idle-min" class="web-select">
+                                <option value="2">Tras 2 minutos sin uso</option>
+                                <option value="5" selected>Tras 5 minutos sin uso (Recomendado)</option>
+                                <option value="15">Tras 15 minutos sin uso</option>
+                                <option value="0">Manual (no liberar solo)</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <!-- Subpanel Modo API Externa -->
+                    <div id="web-asst-api-panel" class="web-asst-subpanel is-hidden">
+                        <div id="web-saved-apis-wrap" class="pref-group is-hidden">
+                            <span class="pref-label">APIs guardadas · Cambio rápido</span>
+                            <div id="web-saved-apis-bar" class="saved-apis-bar"></div>
+                        </div>
+
+                        <div class="pref-group">
+                            <div class="web-label-row">
+                                <label class="pref-label" for="web-asst-api-provider">Proveedor de API</label>
+                                <span id="web-asst-key-saved-badge" class="key-saved-badge is-hidden">✓ Clave guardada</span>
+                            </div>
+                            <select id="web-asst-api-provider" class="web-select"></select>
+                        </div>
+
+                        <div class="pref-group">
+                            <div class="web-label-row">
+                                <label class="pref-label" for="web-asst-api-key">API Key</label>
+                                <a id="web-asst-get-key-link" class="web-ext-link" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">Obtener clave gratis ↗</a>
+                            </div>
+                            <div class="web-input-row">
+                                <input type="password" id="web-asst-api-key" class="web-input" placeholder="Pega tu API key aquí" autocomplete="off">
+                                <button type="button" id="btn-web-asst-eye" class="btn-card-ctrl" title="Mostrar u ocultar clave" aria-label="Mostrar u ocultar clave">
+                                    <svg viewBox="0 0 24 24"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
+                                </button>
+                            </div>
+                        </div>
+
+                        <div class="pref-group">
+                            <div class="web-label-row">
+                                <label class="pref-label" for="web-asst-api-model">Modelo</label>
+                                <button type="button" id="btn-web-asst-refresh-models" class="web-link-btn">↻ Cargar de la API</button>
+                            </div>
+                            <select id="web-asst-api-model" class="web-select"></select>
+                        </div>
+
+                        <div class="web-btn-row">
+                            <button type="button" id="btn-web-asst-test" class="btn-submit" style="flex: 1;">Guardar y Probar conexión</button>
+                            <button type="button" id="btn-web-asst-clear-key" class="btn-danger" disabled>Borrar clave</button>
+                        </div>
+                        <p id="web-asst-api-status" class="web-inline-status"></p>
+                    </div>
+                </section>
+                {% endif %}
+
+                <section id="settings-panel-general" class="settings-tab-panel {% if not has_assistant %}is-active{% endif %}">
+                    {% if has_assistant %}
+                    <div class="pref-group">
+                        <label class="pref-label" for="web-cfg-max-mb">Tamaño máximo de archivo por chat (MB)</label>
+                        <div class="web-input-row">
+                            <input type="number" id="web-cfg-max-mb" class="web-input" min="10" max="500" value="100">
+                            <button type="button" id="btn-web-cfg-save-general" class="btn-submit">Guardar</button>
+                        </div>
+                    </div>
+                    {% endif %}
+
+                    <div class="pref-group">
+                        <span class="pref-label">Cambiar contraseña del Panel Web</span>
+                        <input type="password" id="web-cfg-cur-pass" class="web-input" placeholder="Contraseña actual" autocomplete="current-password">
+                        <input type="password" id="web-cfg-new-pass" class="web-input" placeholder="Nueva contraseña (mín. 4 caracteres)" autocomplete="new-password">
+                        <input type="password" id="web-cfg-confirm-pass" class="web-input" placeholder="Confirmar nueva contraseña" autocomplete="new-password">
+                        <button type="button" id="btn-web-cfg-save-pass" class="btn-submit" style="width: 100%;">Actualizar contraseña</button>
+                    </div>
+
+                    <p id="web-cfg-general-status" class="web-inline-status"></p>
+                    <p id="web-cfg-edition-info" class="web-edition-meta">J.A.V.I.E.R. v{{ version }}</p>
+                </section>
+            </div>
+        </div>
+    </div>
+
     {% if has_assistant %}
-    <!-- Burbuja flotante y widget de chat del Asistente J.A.V.I.E.R. -->
+    <!-- Burbuja flotante y widget rediseñado del Asistente J.A.V.I.E.R. -->
     <section id="assistant-widget" class="assistant-widget" role="dialog" aria-label="Asistente J.A.V.I.E.R." aria-hidden="true">
         <header class="asst-widget-header">
             <div class="asst-widget-title-wrap">
-                <span class="asst-widget-avatar" aria-hidden="true">
+                <span id="asst-widget-avatar" class="asst-widget-avatar" aria-hidden="true">
                     <svg viewBox="0 0 24 24">
-                        <path d="M12 3a7 7 0 0 0-7 7v3l-1.5 2.5h17L19 13v-3a7 7 0 0 0-7-7z"></path>
-                        <circle cx="9.5" cy="10.5" r="1"></circle>
-                        <circle cx="14.5" cy="10.5" r="1"></circle>
+                        <path d="M12 3l1.9 4.5L18.5 9l-4.6 1.5L12 15l-1.9-4.5L5.5 9l4.6-1.5L12 3z"></path>
+                        <path d="M19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9L19 15z"></path>
                     </svg>
                 </span>
                 <div class="asst-widget-meta">
-                    <h2>Asistente J.A.V.I.E.R.</h2>
-                    <span id="assistant-engine-badge" class="engine-badge">Cargando...</span>
+                    <h2>J.A.V.I.E.R.</h2>
+                    <button type="button" id="assistant-engine-badge" class="engine-badge engine-badge-btn" title="Cambiar rápido de API o modelo" aria-haspopup="true" aria-expanded="false">Cargando...</button>
                 </div>
             </div>
             <div class="card-controls">
+                <button type="button" id="btn-chat-settings" class="btn-card-ctrl" title="Ajustes de IA y modelos" aria-label="Ajustes de IA">
+                    <svg viewBox="0 0 24 24">
+                        <circle cx="12" cy="12" r="3"></circle>
+                        <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.79 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+                    </svg>
+                </button>
+                <button type="button" id="btn-chat-expand" class="btn-card-ctrl btn-chat-expand" title="Ampliar o reducir ventana de chat" aria-label="Ampliar chat">
+                    <svg viewBox="0 0 24 24"><polyline points="15 3 21 3 21 9"></polyline><polyline points="9 21 3 21 3 15"></polyline><line x1="21" y1="3" x2="14" y2="10"></line><line x1="3" y1="21" x2="10" y2="14"></line></svg>
+                </button>
                 <button type="button" id="btn-chat-clear" class="btn-card-ctrl" title="Limpiar conversación" aria-label="Limpiar chat">
                     <svg viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path><path d="M10 11v6M14 11v6"></path></svg>
                 </button>
@@ -520,6 +697,8 @@
             </div>
         </header>
 
+        <div id="chat-engine-menu" class="chat-engine-menu is-hidden" role="menu" aria-label="Cambio rápido de motor"></div>
+
         <div id="assistant-ram-bar" class="asst-ram-bar is-hidden">
             <div class="asst-ram-status">
                 <span id="assistant-ram-dot" class="asst-ram-dot" aria-hidden="true"></span>
@@ -528,30 +707,47 @@
             <button type="button" id="btn-chat-sleep" class="btn-ram-free" title="Descargar modelo local de la memoria RAM" disabled>RAM libre</button>
         </div>
 
+        <div id="chat-setup-banner" class="chat-setup-banner is-hidden">
+            <span id="chat-setup-banner-text" class="chat-setup-banner-text"></span>
+            <div class="chat-setup-banner-actions">
+                <button type="button" id="btn-chat-banner-download" class="btn-banner-primary is-hidden">Descargar modelo</button>
+                <button type="button" id="btn-chat-banner-config" class="btn-banner-secondary">Configurar IA</button>
+            </div>
+        </div>
+
+        <div id="chat-dl-banner" class="chat-dl-banner is-hidden">
+            <div class="web-dl-head">
+                <span id="chat-dl-text" class="web-dl-text">Descargando modelo local...</span>
+                <button type="button" id="btn-chat-dl-cancel" class="web-link-btn">Cancelar</button>
+            </div>
+            <div class="progress-bg">
+                <div id="chat-dl-bar" class="progress-fill progress-cpu" style="width: 0%;"></div>
+            </div>
+        </div>
+
         <div id="chat-messages" class="chat-messages" aria-live="polite">
-            <div class="chat-msg chat-msg-assistant">
-                <div class="chat-bubble chat-bubble-welcome">
-                    <p class="chat-welcome-title">Hola, soy <strong>J.A.V.I.E.R.</strong>, tu asistente de IA. Puedo ayudarte a:</p>
-                    <ul class="chat-welcome-list">
-                        <li>Buscar y enviarte archivos de tu PC (ej. "envíame el documento del escritorio")</li>
-                        <li>Consultar el rendimiento de CPU, RAM, GPU y procesos activos</li>
-                        <li>Cerrar aplicaciones por nombre (con confirmación)</li>
-                        <li>Controlar volumen y reproducción multimedia</li>
-                        <li>Programar o cancelar apagados, reinicios y suspensión</li>
-                    </ul>
-                </div>
+            <div id="chat-welcome-hero" class="chat-welcome-hero">
+                <div class="chat-welcome-badge">Control Inteligente del PC</div>
+                <p class="chat-welcome-title">Hola, soy <strong>J.A.V.I.E.R.</strong></p>
+                <p class="chat-welcome-sub">Pídeme archivos, revisa el rendimiento o controla tu equipo a distancia:</p>
+                <ul class="chat-welcome-list">
+                    <li>Buscar y enviarte archivos ("envíame el documento del escritorio")</li>
+                    <li>Consultar CPU, RAM, GPU y procesos activos</li>
+                    <li>Cerrar apps con confirmación o controlar multimedia</li>
+                    <li>Programar o cancelar apagados, reinicios y suspensión</li>
+                </ul>
             </div>
         </div>
 
         <div class="chat-suggestions" id="chat-suggestions">
-            <button type="button" class="chat-chip" data-prompt="Envíame el documento del escritorio">Envíame el documento del escritorio</button>
-            <button type="button" class="chat-chip" data-prompt="¿Qué apps usan más RAM?">¿Qué apps usan más RAM?</button>
-            <button type="button" class="chat-chip" data-prompt="Apaga la PC en 30 minutos">Apaga la PC en 30 min</button>
-            <button type="button" class="chat-chip" data-prompt="Estado del sistema">Estado del sistema</button>
+            <button type="button" class="chat-chip" data-prompt="Envíame el documento del escritorio">📁 Buscar archivo</button>
+            <button type="button" class="chat-chip" data-prompt="¿Qué apps usan más RAM?">📊 Apps con más RAM</button>
+            <button type="button" class="chat-chip" data-prompt="Estado del sistema">⚡ Estado del PC</button>
+            <button type="button" class="chat-chip" data-prompt="Apaga la PC en 30 minutos">⏱ Apagar en 30 min</button>
         </div>
 
         <form id="chat-form" class="chat-composer" autocomplete="off">
-            <input type="text" id="chat-input" class="chat-input" maxlength="2000" placeholder="Escribe una orden para tu PC..." aria-label="Mensaje para el asistente">
+            <textarea id="chat-input" class="chat-input" rows="1" maxlength="2000" placeholder="Escribe una orden para tu PC..." aria-label="Mensaje para el asistente"></textarea>
             <button type="submit" id="btn-chat-send" class="btn-chat-send" aria-label="Enviar mensaje">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><line x1="22" y1="2" x2="11" y2="13"></line><polygon points="22 2 15 22 11 13 2 9 22 2"></polygon></svg>
             </button>
@@ -569,6 +765,7 @@
             <line x1="18" y1="6" x2="6" y2="18"></line>
             <line x1="6" y1="6" x2="18" y2="18"></line>
         </svg>
+        <span class="fab-label">J.A.V.I.E.R.</span>
         <span id="assistant-fab-dot" class="fab-status-dot" aria-hidden="true"></span>
     </button>
     {% endif %}
