@@ -62,6 +62,7 @@ Name: "startupicon"; Description: "Iniciar {#MyAppName} automáticamente con Win
 
 [Files]
 Source: "{#MySourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\config\settings.example.json"; DestDir: "{userappdata}\JAVIER\config"; DestName: "settings.json"; Flags: onlyifdoesntexist uninsneveruninstall
 
 [Icons]
 Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"

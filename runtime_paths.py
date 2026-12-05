@@ -1,6 +1,9 @@
+import copy
 import json
 import os
+import secrets
 import sys
+import threading
 
 _REPO_ROOT = os.path.dirname(os.path.abspath(__file__))
 VALID_EDITION_VARIANTS = ("standard", "ai")
@@ -124,3 +127,99 @@ def get_edition_variant() -> str:
 
 def has_ai_assistant() -> bool:
     return get_edition_variant() == "ai"
+
+
+DEFAULT_SETTINGS_TEMPLATE: dict = {
+    "seguridad": {},
+    "servidor": {
+        "host": "0.0.0.0",
+        "puerto": 5001,
+    },
+    "tunel": {
+        "activo": True,
+        "token": "",
+        "dominio_fijo": "",
+    },
+    "portal": {
+        "activo": True,
+        "llave": "",
+    },
+    "asistente": {
+        "activo": True,
+        "modo": "local",
+        "modelo_local": "qwen2.5-3b",
+        "inactividad_min": 5,
+        "proveedor_api": "gemini",
+        "modelo_api": "gemini-4-hydrogen",
+        "api_key": "",
+        "max_archivo_mb": 100,
+    },
+    "ui": {
+        "theme": "dark",
+        "order": ["assistant", "telemetry", "media", "processes", "system"],
+        "pinned": [],
+        "collapsed": [],
+    },
+}
+
+
+def ensure_settings_file(
+    config_path: str | None = None,
+    example_path: str | None = None,
+    *,
+    force: bool = False,
+) -> tuple[str, bool]:
+    """Crea settings.json desde la plantilla si aún no existe (o si force=True)."""
+    target = os.path.abspath(config_path or get_config_file())
+    if os.path.isfile(target) and not force:
+        return target, False
+
+    source = example_path or get_example_config_file()
+    data = None
+    if source and os.path.isfile(source):
+        try:
+            with open(source, "r", encoding="utf-8") as f:
+                loaded = json.load(f)
+            if isinstance(loaded, dict):
+                data = loaded
+        except (OSError, ValueError):
+            data = None
+
+    if data is None:
+        data = copy.deepcopy(DEFAULT_SETTINGS_TEMPLATE)
+
+    seg = data.get("seguridad")
+    if not isinstance(seg, dict):
+        seg = {}
+        data["seguridad"] = seg
+    if not seg.get("secret_key"):
+        seg["secret_key"] = secrets.token_hex(32)
+
+    portal_cfg = data.get("portal")
+    if not isinstance(portal_cfg, dict):
+        portal_cfg = {"activo": True}
+        data["portal"] = portal_cfg
+    if not portal_cfg.get("llave"):
+        portal_cfg["llave"] = secrets.token_urlsafe(16)
+
+    parent = os.path.dirname(target)
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+
+    tmp_path = f"{target}.{os.getpid()}.{threading.get_ident()}.tmp"
+    try:
+        with open(tmp_path, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=4, ensure_ascii=False)
+            f.write("\n")
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp_path, target)
+    except Exception:
+        if os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
+        raise
+
+    return target, True

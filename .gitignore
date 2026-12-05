@@ -9,6 +9,8 @@ venv/
 
 # Configuración y credenciales locales
 config/settings.json
+**/settings.json
+config/settings.json.*.tmp
 
 # Logs y estado de ejecución en segundo plano
 logs/

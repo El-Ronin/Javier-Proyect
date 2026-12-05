@@ -722,6 +722,86 @@ class GitAndWorkflowSecurityTests(unittest.TestCase):
                         f"Expresión ${{{{ }}}} prohibida en run: línea {lineno}",
                     )
 
+    def test_gitignore_ignores_settings_json_but_allows_example(self):
+        ignored_proc = subprocess.run(
+            ["git", "check-ignore", "config/settings.json", "sub/settings.json"],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        self.assertEqual(ignored_proc.returncode, 0)
+        self.assertIn("config/settings.json", ignored_proc.stdout)
+        self.assertIn("sub/settings.json", ignored_proc.stdout)
+
+        example_proc = subprocess.run(
+            ["git", "check-ignore", "config/settings.example.json"],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        self.assertEqual(example_proc.returncode, 1)
+
+    def test_init_settings_script_creates_without_overwriting(self):
+        script_path = os.path.join(ROOT, "scripts", "init_settings.py")
+        with tempfile.TemporaryDirectory() as tmp:
+            target = os.path.join(tmp, "config", "settings.json")
+            first = subprocess.run(
+                [sys.executable, script_path, "--target", target],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+            self.assertEqual(first.returncode, 0, first.stderr)
+            self.assertTrue(os.path.isfile(target))
+
+            with open(target, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            self.assertEqual(len(data["seguridad"]["secret_key"]), 64)
+            self.assertNotIn("token_hash", data["seguridad"])
+            self.assertGreaterEqual(len(data["portal"]["llave"]), 16)
+
+            data["custom_marker"] = "conservar"
+            with open(target, "w", encoding="utf-8") as f:
+                json.dump(data, f)
+
+            second = subprocess.run(
+                [sys.executable, script_path, "--target", target],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+            self.assertEqual(second.returncode, 0, second.stderr)
+            with open(target, "r", encoding="utf-8") as f:
+                preserved = json.load(f)
+            self.assertEqual(preserved.get("custom_marker"), "conservar")
+            self.assertEqual(preserved["seguridad"]["secret_key"], data["seguridad"]["secret_key"])
+
+            forced = subprocess.run(
+                [sys.executable, script_path, "--target", target, "--force"],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+            self.assertEqual(forced.returncode, 0, forced.stderr)
+            with open(target, "r", encoding="utf-8") as f:
+                recreated = json.load(f)
+            self.assertNotIn("custom_marker", recreated)
+            self.assertNotEqual(recreated["seguridad"]["secret_key"], data["seguridad"]["secret_key"])
+
+    def test_installer_creates_settings_json_only_if_absent(self):
+        iss_path = os.path.join(ROOT, "installer", "javier.iss")
+        with open(iss_path, "r", encoding="utf-8") as f:
+            iss_text = f.read()
+        self.assertIn("settings.example.json", iss_text)
+        self.assertIn('DestName: "settings.json"', iss_text)
+        self.assertIn("onlyifdoesntexist", iss_text)
+        self.assertIn("uninsneveruninstall", iss_text)
+
 
 if __name__ == "__main__":
     unittest.main()

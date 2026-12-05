@@ -23,6 +23,7 @@ from plugins.system import (
 from plugins.media import ajustar_volumen, alternar_reproduccion, cambiar_pista
 from plugins.telemetry import obtener_estado_sistema
 from runtime_paths import (
+    ensure_settings_file,
     get_bundle_dir,
     get_config_file,
     get_edition_variant,
@@ -74,6 +75,11 @@ def guardar_configuracion(datos):
             raise
         if os.path.exists(RUTA_CONFIG):
             _config_mtime = os.path.getmtime(RUTA_CONFIG)
+
+try:
+    ensure_settings_file(RUTA_CONFIG, RUTA_EJEMPLO)
+except OSError:
+    pass
 
 config = cargar_configuracion()
 _ruta_inicial = RUTA_CONFIG if os.path.exists(RUTA_CONFIG) else RUTA_EJEMPLO

@@ -16,6 +16,8 @@ import urllib.error
 
 import psutil
 
+from runtime_paths import ensure_settings_file
+
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 VENV_SCRIPTS = os.path.join(BASE_DIR, "venv", "Scripts")
 PYTHON_EXE = os.path.join(VENV_SCRIPTS, "python.exe")
@@ -475,6 +477,10 @@ def servidor_responde_http(puerto, timeout=1.5):
 
 
 def cmd_start():
+    try:
+        ensure_settings_file(CONFIG_FILE, CONFIG_EXAMPLE)
+    except OSError:
+        pass
     supervisores = buscar_procesos_proyecto(incluir_supervisor=True, incluir_worker=False)
     _, puerto = leer_puerto_configurado()
     ip_lan = obtener_ip_local()
@@ -573,6 +579,10 @@ def inicio_windows_activo():
 
 
 def cmd_install_startup():
+    try:
+        ensure_settings_file(CONFIG_FILE, CONFIG_EXAMPLE)
+    except OSError:
+        pass
     import win32com.client
 
     os.makedirs(STARTUP_DIR, exist_ok=True)
