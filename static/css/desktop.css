@@ -456,6 +456,11 @@ html, body {
     margin-bottom: 6px;
 }
 
+.portal-info .btn {
+    padding: 7px 11px;
+    font-size: 0.76rem;
+}
+
 .portal-detail {
     font-size: 0.72rem;
     line-height: 1.35;
@@ -657,11 +662,17 @@ html, body {
     font-size: 0.8rem;
 }
 
-.kv-key { color: var(--text-sec); }
+.kv-key { color: var(--text-sec); flex-shrink: 0; }
 .kv-val {
     font-family: "Consolas", monospace;
     color: var(--text);
     user-select: text;
+    min-width: 0;
+    max-width: 64%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    text-align: right;
 }
 
 /* ---- Footer ---- */
@@ -973,6 +984,71 @@ html, body {
 .asst-api-status.is-err {
     color: var(--red);
     font-weight: 600;
+}
+
+.asst-key-hint {
+    font-size: 0.74rem;
+    color: var(--text-muted);
+    font-style: italic;
+    margin: 2px 0;
+}
+
+.asst-model-reveal {
+    animation: panelIn 0.22s var(--ease);
+}
+
+.settings-modal-box {
+    max-width: 450px;
+    max-height: 90vh;
+    display: flex;
+    flex-direction: column;
+}
+
+.settings-modal-body {
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding-right: 4px;
+    margin: 4px 0 10px;
+}
+
+.settings-modal-body::-webkit-scrollbar {
+    width: 5px;
+}
+
+.settings-modal-body::-webkit-scrollbar-thumb {
+    background: var(--border-strong);
+    border-radius: 999px;
+}
+
+.cfg-section {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    padding: 10px 11px;
+    border-radius: 10px;
+    background: var(--surface-subtle);
+    border: 1px solid var(--border);
+}
+
+.cfg-section-title {
+    font-size: 0.69rem;
+    font-weight: 800;
+    letter-spacing: 0.7px;
+    color: var(--accent);
+}
+
+.cfg-grid-2 {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+}
+
+.cfg-hint {
+    font-size: 0.7rem;
+    color: var(--text-muted);
+    line-height: 1.35;
 }
 
 .switch-hint {

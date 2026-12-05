@@ -628,10 +628,12 @@ class EditionDifferentiationTests(unittest.TestCase):
 
             csrf = self._auth_csrf()
 
-            # Panel web y escritorio omiten la tarjeta del asistente IA
+            # Panel web y escritorio omiten la tarjeta/burbuja del asistente IA
             idx_html = self.client.get("/").get_data(as_text=True)
             self.assertNotIn('data-card-id="assistant"', idx_html)
             self.assertNotIn('data-card-toggle="assistant"', idx_html)
+            self.assertNotIn('id="assistant-fab"', idx_html)
+            self.assertNotIn('id="assistant-widget"', idx_html)
 
             desk_html = self.client.get(f"/desktop?k={main.DESKTOP_UI_TOKEN}").get_data(as_text=True)
             self.assertNotIn('id="asst-card"', desk_html)
@@ -901,6 +903,183 @@ class PreReleaseHardeningTests(unittest.TestCase):
         with patch("winreg.OpenKey") as mock_open, patch("winreg.QueryValueEx", return_value=(r"%UnsetCustomEnv%\Desktop", 1)):
             mock_open.return_value.__enter__.return_value = MagicMock()
             self.assertIsNone(files._read_windows_shell_folder("Desktop"))
+
+    def test_expanded_api_providers_and_professional_examples(self):
+        expected = ("gemini", "groq", "openrouter", "cerebras", "mistral", "github", "openai", "deepseek")
+        for pid in expected:
+            self.assertIn(pid, assistant.API_PROVIDERS)
+            prov = assistant.API_PROVIDERS[pid]
+            self.assertTrue(prov["models"])
+            if pid != "gemini":
+                self.assertTrue(str(prov.get("endpoint", "")).startswith("https://"))
+            san = assistant.sanitizar_config_asistente({"modo": "api", "proveedor_api": pid})
+            self.assertEqual(san["proveedor_api"], pid)
+            self.assertEqual(san["modelo_api"], prov["default_model"])
+
+        self.assertNotIn("ppt Juan", assistant.SYSTEM_PROMPT)
+        self.assertNotIn("ppt Juan", json.dumps(assistant.TOOL_SCHEMAS))
+        for rel in ("templates/index.html", "README.md"):
+            with open(os.path.join(ROOT, rel), "r", encoding="utf-8") as f:
+                self.assertNotIn("ppt Juan", f.read())
+
+    def test_floating_assistant_widget_and_unified_desktop_ui(self):
+        with patch.dict(os.environ, {"JAVIER_EDITION": "ai"}):
+            self._auth_csrf()
+            idx_html = self.client.get("/").get_data(as_text=True)
+            self.assertNotIn('data-card-id="assistant"', idx_html)
+            self.assertIn('id="assistant-fab"', idx_html)
+            self.assertIn('id="assistant-widget"', idx_html)
+            self.assertIn('id="btn-chat-sleep"', idx_html)
+            self.assertIn('id="btn-topbar-free-ram"', idx_html)
+            self.assertIn("envíame el documento del escritorio", idx_html)
+
+            desk_html = self.client.get(f"/desktop?k={main.DESKTOP_UI_TOKEN}").get_data(as_text=True)
+            self.assertIn('id="sw-global"', desk_html)
+            self.assertIn('id="btn-open-config"', desk_html)
+            self.assertIn('id="portal-qr-wrap"', desk_html)
+            self.assertNotIn('id="sw-portal"', desk_html)
+            self.assertNotIn('id="sw-tunnel"', desk_html)
+            self.assertNotIn('id="global-url"', desk_html)
+
+    def test_desktop_open_config_dir_uses_dynamic_path(self):
+        import desktop_app
+
+        fake_cfg = os.path.join(self._tmp_dir, "custom_appdata", "config", "settings.json")
+        expected_dir = os.path.dirname(os.path.abspath(fake_cfg))
+        api = desktop_app.DesktopJSAPI(MagicMock())
+        with (
+            patch.object(desktop_app, "get_config_file", return_value=fake_cfg),
+            patch.object(desktop_app.os, "startfile", create=True) as mock_startfile,
+        ):
+            res = api.open_config_dir()
+
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["path"], expected_dir)
+        self.assertTrue(os.path.isdir(expected_dir))
+        mock_startfile.assert_called_once_with(expected_dir)
+
+    def test_progressive_model_reveal_and_live_model_fetch(self):
+        import io
+
+        with patch.dict(os.environ, {"JAVIER_EDITION": "ai"}):
+            desk_html = self.client.get(f"/desktop?k={main.DESKTOP_UI_TOKEN}").get_data(as_text=True)
+            pos_key = desk_html.find('id="asst-api-key"')
+            pos_model_group = desk_html.find('id="asst-api-model-group"')
+            self.assertGreater(pos_key, 0)
+            self.assertGreater(pos_model_group, pos_key)
+            self.assertIn('class="asst-field-group asst-model-reveal is-hidden"', desk_html)
+            self.assertIn('id="btn-asst-refresh-models"', desk_html)
+
+        mgr = assistant.AssistantManager()
+
+        class FakeResp:
+            def __init__(self, obj):
+                self._raw = json.dumps(obj).encode("utf-8")
+
+            def read(self):
+                return self._raw
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                pass
+
+        mock_payload = {
+            "data": [
+                {"id": "gpt-5-mini"},
+                {"id": "whisper-1"},
+                {"id": "text-embedding-3-small"},
+            ]
+        }
+        with patch.object(assistant.urllib.request, "urlopen", return_value=FakeResp(mock_payload)):
+            live_res = mgr.fetch_provider_models("openai", "sk-test-12345")
+        self.assertTrue(live_res["ok"])
+        self.assertTrue(live_res["live"])
+        ids = [m["id"] for m in live_res["models"]]
+        self.assertIn("gpt-5-mini", ids)
+        self.assertNotIn("whisper-1", ids)
+        self.assertNotIn("text-embedding-3-small", ids)
+
+        with patch.object(assistant.urllib.request, "urlopen", side_effect=OSError("offline")):
+            fb_res = mgr.fetch_provider_models("openai", "sk-test-12345")
+        self.assertFalse(fb_res["ok"])
+        self.assertFalse(fb_res["live"])
+        self.assertTrue(len(fb_res["models"]) >= 3)
+
+        san_live = assistant.sanitizar_config_asistente(
+            {"modo": "api", "proveedor_api": "openai", "modelo_api": "gpt-5-mini"}
+        )
+        self.assertEqual(san_live["modelo_api"], "gpt-5-mini")
+
+        san_cross = assistant.sanitizar_config_asistente(
+            {"modo": "api", "proveedor_api": "groq", "modelo_api": "gemini-4-hydrogen"}
+        )
+        self.assertEqual(san_cross["modelo_api"], assistant.API_PROVIDERS["groq"]["default_model"])
+
+    def test_visual_settings_modal_and_secret_safe_persistence(self):
+        with patch.dict(os.environ, {"JAVIER_EDITION": "ai"}):
+            desk_ai = self.client.get(f"/desktop?k={main.DESKTOP_UI_TOKEN}").get_data(as_text=True)
+            for marker in (
+                'id="btn-open-settings-modal"',
+                'id="settings-modal"',
+                'id="cfg-host"',
+                'id="cfg-port"',
+                'id="cfg-domain"',
+                'id="cfg-tunnel-token"',
+                'id="cfg-new-pass"',
+                'id="cfg-max-mb"',
+            ):
+                self.assertIn(marker, desk_ai)
+
+        with patch.dict(os.environ, {"JAVIER_EDITION": "standard"}):
+            desk_std = self.client.get(f"/desktop?k={main.DESKTOP_UI_TOKEN}").get_data(as_text=True)
+            self.assertIn('id="settings-modal"', desk_std)
+            self.assertNotIn('id="cfg-max-mb"', desk_std)
+
+        with patch.dict(os.environ, {"JAVIER_EDITION": "ai"}):
+            # Rechaza puerto o contraseña inválidos
+            bad_port = main.actualizar_ajustes_visuales({"puerto": 80})
+            self.assertFalse(bad_port["ok"])
+            bad_pwd = main.actualizar_ajustes_visuales({"new_password": "123"})
+            self.assertFalse(bad_pwd["ok"])
+
+            # Guarda ajustes válidos y enmascara el token
+            old_secret = main.app.secret_key
+            res = main.actualizar_ajustes_visuales(
+                {
+                    "host": "127.0.0.1",
+                    "puerto": 5055,
+                    "dominio_fijo": "https://pc.ejemplo.com/",
+                    "tunnel_token": "cf-secret-token-9999",
+                    "max_archivo_mb": 250,
+                    "new_password": "nueva-clave-segura",
+                }
+            )
+            self.assertTrue(res["ok"])
+            self.assertTrue(res["restart_required"])
+            self.assertTrue(res["tunnel_changed"])
+            self.assertTrue(res["password_changed"])
+            self.assertNotEqual(main.app.secret_key, old_secret)
+
+            vis = main.obtener_ajustes_visuales()
+            self.assertEqual(vis["host"], "127.0.0.1")
+            self.assertEqual(vis["puerto"], 5055)
+            self.assertEqual(vis["dominio_fijo"], "pc.ejemplo.com")
+            self.assertTrue(vis["has_tunnel_token"])
+            self.assertEqual(vis["tunnel_token_masked"], "cf-s••••9999")
+            self.assertNotIn("cf-secret-token-9999", json.dumps(vis))
+            self.assertNotIn("token_hash", vis)
+            self.assertEqual(vis["max_archivo_mb"], 250)
+
+            # Preserva token si viene vacío y limpia si clear_tunnel_token=True
+            res2 = main.actualizar_ajustes_visuales({"puerto": 5055, "tunnel_token": ""})
+            self.assertTrue(res2["ok"])
+            self.assertTrue(res2["settings"]["has_tunnel_token"])
+
+            res3 = main.actualizar_ajustes_visuales({"clear_tunnel_token": True})
+            self.assertTrue(res3["ok"])
+            self.assertFalse(res3["settings"]["has_tunnel_token"])
 
 
 if __name__ == "__main__":

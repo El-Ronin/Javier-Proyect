@@ -24,6 +24,7 @@ from plugins.portal import PortalPublisher, build_portal_link, make_qr_data_uri
 from plugins.telemetry import obtener_estado_sistema
 from plugins.tunnel import CloudflareTunnelManager
 from runtime_paths import (
+    get_config_file,
     get_data_dir,
     get_edition_variant,
     get_exe_dir,
@@ -536,21 +537,24 @@ class DesktopJSAPI:
         activar_inicio_windows(bool(enabled))
         return {"ok": True, "enabled": inicio_windows_activo()}
 
+    def set_global_access(self, enabled: bool) -> dict:
+        self._app.set_global_access(bool(enabled), notify=False)
+        return {
+            "ok": True,
+            "global_enabled": bool(self._app._tunnel_enabled),
+            "portal_enabled": bool(self._app._portal_enabled),
+            "tunnel_enabled": bool(self._app._tunnel_enabled),
+        }
+
     def set_tunnel(self, enabled: bool) -> dict:
-        self._app.toggle_tunnel(bool(enabled), notify=False)
-        return {"ok": True}
+        return self.set_global_access(enabled)
 
     def regen_tunnel(self) -> dict:
         self._app.regen_tunnel()
         return {"ok": True}
 
     def set_portal(self, enabled: bool) -> dict:
-        self._app.set_portal_enabled(bool(enabled))
-        return {
-            "ok": True,
-            "portal_enabled": bool(self._app._portal_enabled),
-            "tunnel_enabled": bool(self._app._tunnel_enabled),
-        }
+        return self.set_global_access(enabled)
 
     def regen_portal_key(self) -> dict:
         self._app.regen_portal_key()
@@ -575,6 +579,12 @@ class DesktopJSAPI:
         os.makedirs(data_dir, exist_ok=True)
         os.startfile(data_dir)
         return {"ok": True}
+
+    def open_config_dir(self) -> dict:
+        config_dir = os.path.dirname(os.path.abspath(get_config_file()))
+        os.makedirs(config_dir, exist_ok=True)
+        os.startfile(config_dir)
+        return {"ok": True, "path": config_dir}
 
     def check_updates(self) -> dict:
         return self._app.check_updates_sync()
@@ -647,6 +657,30 @@ class DesktopJSAPI:
             key = javier_server.obtener_config_asistente().get("api_key", "")
         return javier_server.assistant_manager.test_api_connection(provider, key, model)
 
+    def fetch_assistant_models(self, provider: str, api_key: str = "") -> dict:
+        if not javier_server.asistente_disponible():
+            return {"ok": False, "models": [], "message": "Asistente IA no incluido en esta edición."}
+        key = (api_key or "").strip()
+        if not key:
+            key = javier_server.obtener_config_asistente().get("api_key", "")
+        return javier_server.assistant_manager.fetch_provider_models(provider, key)
+
+    def get_visual_settings(self) -> dict:
+        return javier_server.obtener_ajustes_visuales()
+
+    def save_visual_settings(self, payload: dict) -> dict:
+        res = javier_server.actualizar_ajustes_visuales(
+            payload if isinstance(payload, dict) else {}
+        )
+        if (
+            res.get("ok")
+            and res.get("tunnel_changed")
+            and self._app._tunnel_enabled
+            and javier_server.sistema_configurado()
+        ):
+            threading.Thread(target=self._app._restart_tunnel, daemon=True).start()
+        return res
+
 
 class JavierDesktopApp:
     def __init__(self, logger: logging.Logger, background: bool, updated: bool):
@@ -703,12 +737,14 @@ class JavierDesktopApp:
         )
 
         self.tunnel = CloudflareTunnelManager(self.logger)
-        self._tunnel_enabled = javier_server.obtener_config_tunel().get("activo", True)
+        self._tunnel_enabled = bool(javier_server.obtener_config_tunel().get("activo", True))
 
-        # Link Permanente Global: publica (cifrada) cada URL nueva del túnel en el portal.
+        # Link Permanente Global unificado con Acceso Global (Cloudflare HTTPS).
         self.portal = PortalPublisher(self.logger)
         portal_cfg = javier_server.obtener_config_portal()
-        self._portal_enabled = bool(portal_cfg["activo"])
+        self._portal_enabled = self._tunnel_enabled
+        if bool(portal_cfg.get("activo")) != self._tunnel_enabled:
+            javier_server.actualizar_config_portal(self._tunnel_enabled)
         self.portal.configure(portal_cfg["llave"], self._portal_enabled)
         self.tunnel.on_url_change = self.portal.set_url
         self.portal.start()
@@ -758,45 +794,54 @@ class JavierDesktopApp:
         except Exception:
             pass
 
-    def toggle_tunnel(self, activar: bool, notify: bool = False):
-        self._tunnel_enabled = bool(activar)
-        javier_server.actualizar_config_tunel(self._tunnel_enabled)
-        if self._tunnel_enabled:
+    def set_global_access(self, activar: bool, notify: bool = False):
+        enabled = bool(activar)
+        self._tunnel_enabled = enabled
+        self._portal_enabled = enabled
+        javier_server.actualizar_config_tunel(enabled)
+        javier_server.actualizar_config_portal(enabled)
+        cfg = javier_server.obtener_config_portal()
+
+        if enabled:
+            self.portal.configure(cfg["llave"], True)
             if javier_server.sistema_configurado():
                 self._start_tunnel()
+                st = self.tunnel.get_state()
+                if st.get("status") == "online":
+                    self.portal.set_url(st.get("public_url"))
                 if notify:
-                    self.tray.show_balloon(APP_NAME, "Acceso global Cloudflare activado.")
+                    self.tray.show_balloon(
+                        APP_NAME, "Acceso Global y Link Permanente activados."
+                    )
             elif notify:
                 self.tray.show_balloon(
                     APP_NAME,
-                    "Configura tu contraseña inicial para activar el link global.",
+                    "Configura tu contraseña inicial para activar el acceso global.",
                 )
         else:
+            self.portal.configure(cfg["llave"], False)
             self.tunnel.stop()
             if notify:
-                self.tray.show_balloon(APP_NAME, "Acceso global Cloudflare desactivado.")
+                self.tray.show_balloon(
+                    APP_NAME, "Acceso Global y Link Permanente desactivados."
+                )
+
+    def toggle_tunnel(self, activar: bool, notify: bool = False):
+        self.set_global_access(activar, notify=notify)
 
     def regen_tunnel(self):
         if not javier_server.sistema_configurado():
             return
         self._tunnel_enabled = True
+        self._portal_enabled = True
         javier_server.actualizar_config_tunel(True)
+        javier_server.actualizar_config_portal(True)
+        cfg = javier_server.obtener_config_portal()
+        self.portal.configure(cfg["llave"], True)
         threading.Thread(target=self._restart_tunnel, daemon=True).start()
 
     def set_portal_enabled(self, activar: bool):
-        self._portal_enabled = bool(activar)
-        javier_server.actualizar_config_portal(self._portal_enabled)
-        cfg = javier_server.obtener_config_portal()
-        if self._portal_enabled:
-            self.portal.configure(cfg["llave"], True)
-            if not self._tunnel_enabled:
-                self.toggle_tunnel(True, notify=False)
-            st = self.tunnel.get_state()
-            if st.get("status") == "online":
-                self.portal.set_url(st.get("public_url"))
-        else:
-            # Avisa al portal (cifrado) de que ya no hay link vigente y deja de publicar.
-            self.portal.configure(cfg["llave"], False)
+        self.set_global_access(activar, notify=False)
 
     def regen_portal_key(self):
         nueva = javier_server.regenerar_llave_portal()
@@ -848,10 +893,12 @@ class JavierDesktopApp:
             "setup_pin": javier_server.obtener_pin_setup(),
             "theme": javier_server.obtener_tema_ui(),
             "startup_enabled": inicio_windows_activo(),
+            "global_enabled": bool(self._tunnel_enabled),
             "tunnel_enabled": bool(self._tunnel_enabled),
             "tunnel_mode": modo_tunel,
             "tunnel": self.tunnel.get_state(),
             "portal": portal,
+            "config_dir": os.path.dirname(os.path.abspath(get_config_file())),
             "telemetry": telemetry,
             "update": upd,
             "variant": get_edition_variant(),

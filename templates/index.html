@@ -67,6 +67,21 @@
                 <span class="btn-icon-label">Personalizar</span>
             </button>
 
+            {% if has_assistant %}
+            <button type="button" id="btn-topbar-free-ram" class="btn-icon btn-icon-ram is-hidden" title="Liberar memoria RAM del modelo IA local" aria-label="Liberar memoria del modelo">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <rect x="4" y="6" width="16" height="12" rx="2"></rect>
+                    <line x1="8" y1="2" x2="8" y2="6"></line>
+                    <line x1="12" y1="2" x2="12" y2="6"></line>
+                    <line x1="16" y1="2" x2="16" y2="6"></line>
+                    <line x1="8" y1="18" x2="8" y2="22"></line>
+                    <line x1="12" y1="18" x2="12" y2="22"></line>
+                    <line x1="16" y1="18" x2="16" y2="22"></line>
+                </svg>
+                <span class="btn-icon-label">Liberar RAM</span>
+            </button>
+            {% endif %}
+
             <button type="button" id="btn-help" class="btn-icon" title="Guía rápida de uso" aria-label="Ayuda">
                 <svg viewBox="0 0 24 24" aria-hidden="true">
                     <circle cx="12" cy="12" r="10"></circle>
@@ -86,75 +101,16 @@
         </div>
     </header>
 
+    {% if has_assistant %}
+    <div class="shutdown-banner-host">
+        <div id="shutdown-banner" class="shutdown-banner is-hidden" role="status">
+            <span id="shutdown-banner-text" class="shutdown-banner-text">Apagado programado</span>
+            <button type="button" id="btn-cancel-shutdown" class="btn-cancel-shutdown">Cancelar</button>
+        </div>
+    </div>
+    {% endif %}
+
     <main id="dashboard-grid" class="dashboard-grid">
-        {% if has_assistant %}
-        <!-- 0. Asistente J.A.V.I.E.R. -->
-        <section class="card card-assistant" data-card-id="assistant">
-            <div class="card-header">
-                <div class="card-title-wrap">
-                    <span class="card-drag-handle" title="Arrastra para reordenar" aria-label="Arrastrar tarjeta">
-                        <svg viewBox="0 0 16 16" aria-hidden="true">
-                            <circle cx="5" cy="3.5" r="1.25"></circle><circle cx="11" cy="3.5" r="1.25"></circle>
-                            <circle cx="5" cy="8" r="1.25"></circle><circle cx="11" cy="8" r="1.25"></circle>
-                            <circle cx="5" cy="12.5" r="1.25"></circle><circle cx="11" cy="12.5" r="1.25"></circle>
-                        </svg>
-                    </span>
-                    <h2>Asistente J.A.V.I.E.R.</h2>
-                    <span id="assistant-engine-badge" class="engine-badge">Cargando...</span>
-                    <span class="pin-badge">Fijada</span>
-                </div>
-                <div class="card-controls">
-                    <button type="button" id="btn-chat-clear" class="btn-card-ctrl" title="Limpiar conversación" aria-label="Limpiar chat">
-                        <svg viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path><path d="M10 11v6M14 11v6"></path></svg>
-                    </button>
-                    <button type="button" class="btn-card-ctrl" data-action="up" title="Mover arriba" aria-label="Mover arriba">
-                        <svg viewBox="0 0 24 24"><polyline points="18 15 12 9 6 15"></polyline></svg>
-                    </button>
-                    <button type="button" class="btn-card-ctrl" data-action="down" title="Mover abajo" aria-label="Mover abajo">
-                        <svg viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"></polyline></svg>
-                    </button>
-                    <button type="button" class="btn-card-ctrl" data-action="pin" title="Fijar arriba" aria-label="Fijar tarjeta">
-                        <svg viewBox="0 0 24 24"><path d="M12 17v5"></path><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"></path></svg>
-                    </button>
-                    <button type="button" class="btn-card-ctrl" data-action="collapse" title="Contraer o expandir" aria-label="Contraer tarjeta">
-                        <svg viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"></polyline></svg>
-                    </button>
-                </div>
-            </div>
-            <div class="card-body-wrap">
-                <div class="card-body chat-card-body">
-                    <div id="shutdown-banner" class="shutdown-banner is-hidden" role="status">
-                        <span id="shutdown-banner-text" class="shutdown-banner-text">Apagado programado</span>
-                        <button type="button" id="btn-cancel-shutdown" class="btn-cancel-shutdown">Cancelar</button>
-                    </div>
-
-                    <div id="chat-messages" class="chat-messages" aria-live="polite">
-                        <div class="chat-msg chat-msg-assistant">
-                            <div class="chat-bubble">
-                                Hola, soy <strong>J.A.V.I.E.R.</strong> Pídeme archivos de tu PC (ej. "envíame el ppt Juan del escritorio"), cerrar aplicaciones o programar un apagado.
-                            </div>
-                        </div>
-                    </div>
-
-                    <div class="chat-suggestions" id="chat-suggestions">
-                        <button type="button" class="chat-chip" data-prompt="Envíame el ppt del escritorio">Envíame el ppt del escritorio</button>
-                        <button type="button" class="chat-chip" data-prompt="¿Qué apps usan más RAM?">¿Qué apps usan más RAM?</button>
-                        <button type="button" class="chat-chip" data-prompt="Apaga la PC en 30 minutos">Apaga la PC en 30 min</button>
-                        <button type="button" class="chat-chip" data-prompt="Estado del sistema">Estado del sistema</button>
-                    </div>
-
-                    <form id="chat-form" class="chat-composer" autocomplete="off">
-                        <input type="text" id="chat-input" class="chat-input" maxlength="2000" placeholder="Escribe una orden para tu PC..." aria-label="Mensaje para el asistente">
-                        <button type="button" id="btn-chat-sleep" class="btn-chat-sleep is-hidden" title="Descargar modelo local de la memoria RAM">Dormir IA</button>
-                        <button type="submit" id="btn-chat-send" class="btn-chat-send" aria-label="Enviar mensaje">
-                            <svg viewBox="0 0 24 24" aria-hidden="true"><line x1="22" y1="2" x2="11" y2="13"></line><polygon points="22 2 15 22 11 13 2 9 22 2"></polygon></svg>
-                        </button>
-                    </form>
-                </div>
-            </div>
-        </section>
-        {% endif %}
-
         <!-- 1. Telemetría en Tiempo Real -->
         <section class="card" data-card-id="telemetry">
             <div class="card-header">
@@ -489,12 +445,6 @@
             <div class="pref-group">
                 <span class="pref-label">Tarjetas Visibles</span>
                 <div class="toggle-list">
-                    {% if has_assistant %}
-                    <label class="toggle-row">
-                        <span>Asistente J.A.V.I.E.R.</span>
-                        <input type="checkbox" class="toggle-switch" data-card-toggle="assistant" checked>
-                    </label>
-                    {% endif %}
                     <label class="toggle-row">
                         <span>Estado del Sistema</span>
                         <input type="checkbox" class="toggle-switch" data-card-toggle="telemetry" checked>
@@ -532,7 +482,7 @@
             </div>
             <ul class="modal-list">
                 {% if has_assistant %}
-                <li><strong>Asistente J.A.V.I.E.R.:</strong> Pídele archivos por chat, cierra apps o programa un apagado. Configura Local 1B–3B o API gratuita desde la app de escritorio (pestaña <em>Avanzado</em>).</li>
+                <li><strong>Asistente J.A.V.I.E.R. (burbuja flotante):</strong> Pulsa el botón flotante en la esquina inferior derecha para pedir archivos, cerrar apps, programar un apagado o liberar la memoria RAM del modelo local.</li>
                 {% endif %}
                 <li><strong>Personalizar:</strong> Cambia el color de acento, modo oscuro/claro/automático, densidad, efecto cristal, columnas y qué tarjetas mostrar.</li>
                 <li><strong>Arrastrar o ↑ / ↓:</strong> Reordena las tarjetas con transiciones fluidas en PC y celular.</li>
@@ -542,6 +492,86 @@
             <button type="button" id="btn-close-help-ok" class="btn-submit" style="width: 100%;">Entendido</button>
         </div>
     </div>
+
+    {% if has_assistant %}
+    <!-- Burbuja flotante y widget de chat del Asistente J.A.V.I.E.R. -->
+    <section id="assistant-widget" class="assistant-widget" role="dialog" aria-label="Asistente J.A.V.I.E.R." aria-hidden="true">
+        <header class="asst-widget-header">
+            <div class="asst-widget-title-wrap">
+                <span class="asst-widget-avatar" aria-hidden="true">
+                    <svg viewBox="0 0 24 24">
+                        <path d="M12 3a7 7 0 0 0-7 7v3l-1.5 2.5h17L19 13v-3a7 7 0 0 0-7-7z"></path>
+                        <circle cx="9.5" cy="10.5" r="1"></circle>
+                        <circle cx="14.5" cy="10.5" r="1"></circle>
+                    </svg>
+                </span>
+                <div class="asst-widget-meta">
+                    <h2>Asistente J.A.V.I.E.R.</h2>
+                    <span id="assistant-engine-badge" class="engine-badge">Cargando...</span>
+                </div>
+            </div>
+            <div class="card-controls">
+                <button type="button" id="btn-chat-clear" class="btn-card-ctrl" title="Limpiar conversación" aria-label="Limpiar chat">
+                    <svg viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path><path d="M10 11v6M14 11v6"></path></svg>
+                </button>
+                <button type="button" id="btn-chat-close" class="btn-card-ctrl" title="Minimizar asistente" aria-label="Minimizar asistente">
+                    <svg viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+                </button>
+            </div>
+        </header>
+
+        <div id="assistant-ram-bar" class="asst-ram-bar is-hidden">
+            <div class="asst-ram-status">
+                <span id="assistant-ram-dot" class="asst-ram-dot" aria-hidden="true"></span>
+                <span id="assistant-ram-text">En reposo · 0 MB RAM</span>
+            </div>
+            <button type="button" id="btn-chat-sleep" class="btn-ram-free" title="Descargar modelo local de la memoria RAM" disabled>RAM libre</button>
+        </div>
+
+        <div id="chat-messages" class="chat-messages" aria-live="polite">
+            <div class="chat-msg chat-msg-assistant">
+                <div class="chat-bubble chat-bubble-welcome">
+                    <p class="chat-welcome-title">Hola, soy <strong>J.A.V.I.E.R.</strong>, tu asistente de IA. Puedo ayudarte a:</p>
+                    <ul class="chat-welcome-list">
+                        <li>Buscar y enviarte archivos de tu PC (ej. "envíame el documento del escritorio")</li>
+                        <li>Consultar el rendimiento de CPU, RAM, GPU y procesos activos</li>
+                        <li>Cerrar aplicaciones por nombre (con confirmación)</li>
+                        <li>Controlar volumen y reproducción multimedia</li>
+                        <li>Programar o cancelar apagados, reinicios y suspensión</li>
+                    </ul>
+                </div>
+            </div>
+        </div>
+
+        <div class="chat-suggestions" id="chat-suggestions">
+            <button type="button" class="chat-chip" data-prompt="Envíame el documento del escritorio">Envíame el documento del escritorio</button>
+            <button type="button" class="chat-chip" data-prompt="¿Qué apps usan más RAM?">¿Qué apps usan más RAM?</button>
+            <button type="button" class="chat-chip" data-prompt="Apaga la PC en 30 minutos">Apaga la PC en 30 min</button>
+            <button type="button" class="chat-chip" data-prompt="Estado del sistema">Estado del sistema</button>
+        </div>
+
+        <form id="chat-form" class="chat-composer" autocomplete="off">
+            <input type="text" id="chat-input" class="chat-input" maxlength="2000" placeholder="Escribe una orden para tu PC..." aria-label="Mensaje para el asistente">
+            <button type="submit" id="btn-chat-send" class="btn-chat-send" aria-label="Enviar mensaje">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><line x1="22" y1="2" x2="11" y2="13"></line><polygon points="22 2 15 22 11 13 2 9 22 2"></polygon></svg>
+            </button>
+        </form>
+    </section>
+
+    <button type="button" id="assistant-fab" class="assistant-fab" aria-expanded="false" aria-controls="assistant-widget" title="Abrir Asistente J.A.V.I.E.R." aria-label="Abrir Asistente J.A.V.I.E.R.">
+        <svg class="fab-icon-chat" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path>
+            <circle cx="9" cy="10" r="1"></circle>
+            <circle cx="12" cy="10" r="1"></circle>
+            <circle cx="15" cy="10" r="1"></circle>
+        </svg>
+        <svg class="fab-icon-close" viewBox="0 0 24 24" aria-hidden="true">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+        </svg>
+        <span id="assistant-fab-dot" class="fab-status-dot" aria-hidden="true"></span>
+    </button>
+    {% endif %}
 
     <script src="{{ url_for('static', filename='js/dashboard.js') }}"></script>
 </body>

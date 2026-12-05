@@ -85,42 +85,29 @@
                     <button type="button" id="btn-open-setup" class="btn btn-warn">Configurar Contraseña Ahora</button>
                 </div>
 
-                <!-- 3a. Link Permanente Global (portal GitHub Pages + QR) -->
+                <!-- 3. Acceso Global Unificado (Link Permanente + QR + Cloudflare HTTPS) -->
                 <div class="card" id="portal-card">
                     <div class="card-head">
-                        <span id="portal-status" class="status-muted">○ LINK PERMANENTE</span>
-                        <button type="button" class="help-dot" data-help="portal" title="Ayuda sobre el Link Permanente">?</button>
+                        <span id="portal-status" class="status-muted">○ ACCESO GLOBAL</span>
+                        <button type="button" class="help-dot" data-help="portal" title="Ayuda sobre el Acceso Global y QR">?</button>
                     </div>
                     <div class="portal-body">
                         <div id="portal-qr-wrap" class="portal-qr is-empty" role="button" tabindex="0" title="Pulsa para ampliar el QR y escanearlo mejor">
-                            <img id="portal-qr" alt="Código QR del link permanente" draggable="false">
+                            <img id="portal-qr" alt="Código QR de acceso global permanente" draggable="false">
                         </div>
                         <div class="portal-info">
                             <input id="portal-url" class="url-field" type="text" readonly value="Preparando...">
-                            <p id="portal-detail" class="portal-detail">No cambia nunca: guárdalo o escanea el QR.</p>
+                            <p id="portal-detail" class="portal-detail">Un solo link y QR permanentes para entrar desde cualquier lugar.</p>
                             <div class="btn-row">
                                 <button type="button" id="btn-copy-portal" class="btn btn-primary" disabled>Copiar Link</button>
                                 <button type="button" id="btn-open-portal" class="btn btn-secondary" disabled>Abrir</button>
+                                <button type="button" id="btn-regen-global" class="btn btn-secondary" disabled>Nuevo Túnel</button>
                             </div>
                         </div>
                     </div>
                 </div>
 
-                <!-- 3b. Acceso Global (Cloudflare HTTPS) -->
-                <div class="card">
-                    <div class="card-head">
-                        <span id="global-status" class="status-muted">● ACCESO GLOBAL (FUERA DE CASA)</span>
-                        <button type="button" class="help-dot" data-help="global" title="Ayuda sobre Acceso Global">?</button>
-                    </div>
-                    <input id="global-url" class="url-field" type="text" readonly value="Iniciando...">
-                    <div class="btn-row">
-                        <button type="button" id="btn-copy-global" class="btn btn-primary" disabled>Copiar Link</button>
-                        <button type="button" id="btn-open-global" class="btn btn-secondary" disabled>Abrir</button>
-                        <button type="button" id="btn-regen-global" class="btn btn-secondary" disabled>Nuevo Link</button>
-                    </div>
-                </div>
-
-                <!-- 4. Interruptores modernos -->
+                <!-- 4. Interruptores unificados -->
                 <div class="card">
                     <div class="switch-row">
                         <label class="switch-label" for="sw-startup">
@@ -134,23 +121,12 @@
                     </div>
                     <div class="divider"></div>
                     <div class="switch-row">
-                        <label class="switch-label" for="sw-tunnel">
-                            <span>Activar Acceso Global (Cloudflare HTTPS)</span>
+                        <label class="switch-label" for="sw-global">
+                            <span>Activar Acceso Global (Link Permanente + Cloudflare)</span>
                             <button type="button" class="help-dot" data-help="tunnel_toggle" title="Ayuda">?</button>
                         </label>
                         <label class="switch">
-                            <input type="checkbox" id="sw-tunnel">
-                            <span class="switch-track"><span class="switch-thumb"></span></span>
-                        </label>
-                    </div>
-                    <div class="divider"></div>
-                    <div class="switch-row">
-                        <label class="switch-label" for="sw-portal">
-                            <span>Mantener Link Permanente actualizado <small class="switch-hint">(usa Cloudflare)</small></span>
-                            <button type="button" class="help-dot" data-help="portal" title="Ayuda">?</button>
-                        </label>
-                        <label class="switch">
-                            <input type="checkbox" id="sw-portal">
+                            <input type="checkbox" id="sw-global">
                             <span class="switch-track"><span class="switch-thumb"></span></span>
                         </label>
                     </div>
@@ -178,7 +154,7 @@
 
                     <div class="asst-mode-pills" role="group" aria-label="Modo del asistente">
                         <button type="button" class="asst-mode-pill is-active" data-asst-mode="local">Local 1B–3B (Bajo demanda)</button>
-                        <button type="button" class="asst-mode-pill" data-asst-mode="api">API Gratuita (Gemini / Groq)</button>
+                        <button type="button" class="asst-mode-pill" data-asst-mode="api">API Externa (Gemini / Groq / OpenAI...)</button>
                     </div>
 
                     <!-- Configuración Modo Local Bajo Demanda -->
@@ -221,20 +197,20 @@
                         </div>
                     </div>
 
-                    <!-- Configuración Modo API Gratuita -->
+                    <!-- Configuración Modo API Externa -->
                     <div id="asst-api-panel" class="asst-subpanel is-hidden">
                         <div class="asst-field-group">
-                            <label class="asst-label" for="asst-api-provider">Proveedor gratuito</label>
+                            <label class="asst-label" for="asst-api-provider">Proveedor de API</label>
                             <select id="asst-api-provider" class="asst-select">
                                 <option value="gemini">Google Gemini (Gratis — Google AI Studio)</option>
                                 <option value="groq">Groq (Gratis — Ultra rápido)</option>
                                 <option value="openrouter">OpenRouter (Modelos :free)</option>
+                                <option value="cerebras">Cerebras (Gratis — Ultra rápido)</option>
+                                <option value="mistral">Mistral AI (Tier gratuito — La Plateforme)</option>
+                                <option value="github">GitHub Models (Gratis con cuenta GitHub)</option>
+                                <option value="openai">OpenAI (ChatGPT API)</option>
+                                <option value="deepseek">DeepSeek API</option>
                             </select>
-                        </div>
-
-                        <div class="asst-field-group">
-                            <label class="asst-label" for="asst-api-model">Modelo</label>
-                            <select id="asst-api-model" class="asst-select"></select>
                         </div>
 
                         <div class="asst-field-group">
@@ -246,6 +222,16 @@
                                 <input type="password" id="asst-api-key" class="asst-input" placeholder="Pega tu API key aquí" autocomplete="off">
                                 <button type="button" id="btn-asst-eye" class="tb-btn" title="Mostrar u ocultar clave">👁</button>
                             </div>
+                        </div>
+
+                        <p id="asst-api-key-hint" class="asst-key-hint">Ingresa tu API key para elegir el modelo disponible.</p>
+
+                        <div id="asst-api-model-group" class="asst-field-group asst-model-reveal is-hidden">
+                            <div class="asst-label-row">
+                                <label class="asst-label" for="asst-api-model">Modelo</label>
+                                <button type="button" id="btn-asst-refresh-models" class="asst-link-btn">↻ Cargar de la API</button>
+                            </div>
+                            <select id="asst-api-model" class="asst-select"></select>
                         </div>
 
                         <div class="btn-row">
@@ -293,17 +279,11 @@
                         <button type="button" class="help-dot" data-help="custom_tunnel" title="Ayuda">?</button>
                     </div>
                     <p id="adv-tunnel-mode" class="card-desc">Modo actual: Cloudflare Quick Tunnel (automático)</p>
-                    <div class="btn-row">
-                        <button type="button" id="btn-open-data" class="btn btn-secondary">Abrir carpeta de datos</button>
-                    </div>
-                </div>
-
-                <div class="card">
-                    <div class="card-head">
-                        <span class="section-label">LINK PERMANENTE (PORTAL)</span>
-                        <button type="button" class="help-dot" data-help="portal_key" title="Ayuda">?</button>
-                    </div>
-                    <div class="kv-list">
+                    <div class="kv-list" style="margin-bottom: 10px;">
+                        <div class="kv-row">
+                            <span class="kv-key">Enlace temporal actual</span>
+                            <span id="adv-tunnel-url" class="kv-val">--</span>
+                        </div>
                         <div class="kv-row">
                             <span class="kv-key">Estado de publicación</span>
                             <span id="adv-portal-state" class="kv-val">--</span>
@@ -313,8 +293,13 @@
                             <span id="adv-portal-last" class="kv-val">--</span>
                         </div>
                     </div>
-                    <div class="btn-row" style="margin-top: 10px;">
-                        <button type="button" id="btn-regen-portal-key" class="btn btn-secondary">Regenerar llave (invalida el link actual)</button>
+                    <div class="btn-row">
+                        <button type="button" id="btn-open-settings-modal" class="btn btn-primary">Configurar ajustes (Visual)</button>
+                        <button type="button" id="btn-open-config" class="btn btn-secondary">Carpeta settings.json</button>
+                        <button type="button" id="btn-open-data" class="btn btn-secondary">Carpeta de datos</button>
+                    </div>
+                    <div class="btn-row" style="margin-top: 8px;">
+                        <button type="button" id="btn-regen-portal-key" class="btn btn-secondary">Regenerar llave permanente (invalida el QR actual)</button>
                     </div>
                 </div>
 
@@ -369,6 +354,82 @@
             <div class="btn-row btn-row-end">
                 <button type="button" id="btn-qr-copy" class="btn btn-primary">Copiar Link Permanente</button>
                 <button type="button" id="btn-qr-done" class="btn btn-secondary">Cerrar</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Modal Configuración Visual (settings.json) -->
+    <div id="settings-modal" class="modal-backdrop" aria-hidden="true">
+        <div class="modal-box settings-modal-box">
+            <div class="modal-head">
+                <h3>Configuración de J.A.V.I.E.R.</h3>
+                <button type="button" id="btn-settings-close" class="tb-btn">✕</button>
+            </div>
+            <div class="settings-modal-body">
+                <div class="cfg-section">
+                    <span class="cfg-section-title">SERVIDOR Y RED</span>
+                    <div class="cfg-grid-2">
+                        <div class="asst-field-group">
+                            <label class="asst-label" for="cfg-host">Escucha de red</label>
+                            <select id="cfg-host" class="asst-select">
+                                <option value="0.0.0.0">Wi-Fi local y esta PC (Recomendado)</option>
+                                <option value="127.0.0.1">Solo esta PC (localhost)</option>
+                            </select>
+                        </div>
+                        <div class="asst-field-group">
+                            <label class="asst-label" for="cfg-port">Puerto local</label>
+                            <input type="number" id="cfg-port" class="asst-input" min="1024" max="65535" value="5001">
+                        </div>
+                    </div>
+                    <p class="cfg-hint">Cambiar red o puerto aplica la próxima vez que reinicies J.A.V.I.E.R.</p>
+                </div>
+
+                <div class="cfg-section">
+                    <span class="cfg-section-title">TÚNEL FIJO CLOUDFLARE (OPCIONAL)</span>
+                    <div class="asst-field-group">
+                        <label class="asst-label" for="cfg-domain">Dominio propio (Cloudflare Zero Trust)</label>
+                        <input type="text" id="cfg-domain" class="asst-input" placeholder="ej. pc.midominio.com (vacío = automático)" autocomplete="off">
+                    </div>
+                    <div class="asst-field-group">
+                        <div class="asst-label-row">
+                            <label class="asst-label" for="cfg-tunnel-token">Token del túnel</label>
+                            <button type="button" id="btn-cfg-clear-token" class="asst-link-btn">Borrar token</button>
+                        </div>
+                        <div class="asst-input-row">
+                            <input type="password" id="cfg-tunnel-token" class="asst-input" placeholder="Vacío para Quick Tunnel automático" autocomplete="off">
+                            <button type="button" id="btn-cfg-token-eye" class="tb-btn" title="Mostrar u ocultar token">👁</button>
+                        </div>
+                    </div>
+                </div>
+
+                {% if has_assistant %}
+                <div class="cfg-section">
+                    <span class="cfg-section-title">ASISTENTE IA</span>
+                    <div class="asst-field-group">
+                        <label class="asst-label" for="cfg-max-mb">Tamaño máximo de archivo por chat (MB)</label>
+                        <input type="number" id="cfg-max-mb" class="asst-input" min="10" max="500" value="100">
+                    </div>
+                </div>
+                {% endif %}
+
+                <div class="cfg-section">
+                    <span class="cfg-section-title">SEGURIDAD (PANEL WEB)</span>
+                    <div class="cfg-grid-2">
+                        <div class="asst-field-group">
+                            <label class="asst-label" for="cfg-new-pass">Nueva contraseña</label>
+                            <input type="password" id="cfg-new-pass" class="asst-input" placeholder="Opcional (mín. 4)" autocomplete="new-password">
+                        </div>
+                        <div class="asst-field-group">
+                            <label class="asst-label" for="cfg-confirm-pass">Confirmar contraseña</label>
+                            <input type="password" id="cfg-confirm-pass" class="asst-input" placeholder="Repite la contraseña" autocomplete="new-password">
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <p id="cfg-save-status" class="asst-api-status" style="margin-bottom: 10px;"></p>
+            <div class="btn-row btn-row-end">
+                <button type="button" id="btn-settings-cancel" class="btn btn-secondary">Cancelar</button>
+                <button type="button" id="btn-settings-save" class="btn btn-primary">Guardar cambios</button>
             </div>
         </div>
     </div>

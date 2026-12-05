@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import secrets
 import signal
 import threading
@@ -284,6 +285,142 @@ def actualizar_config_asistente(parcial):
     guardar_configuracion(config)
     return sanitizado
 
+_DOMINIO_TUNEL_RE = re.compile(r"^[A-Za-z0-9.-]{3,253}$")
+
+
+def _enmascarar_secreto(valor: str) -> str:
+    clean = str(valor or "").strip()
+    if not clean:
+        return ""
+    if len(clean) <= 8:
+        return "•" * len(clean)
+    return f"{clean[:4]}••••{clean[-4:]}"
+
+
+def obtener_ajustes_visuales() -> dict:
+    with _config_lock:
+        srv = config.get("servidor") if isinstance(config.get("servidor"), dict) else {}
+        host_raw = str(srv.get("host", "0.0.0.0") or "0.0.0.0").strip()
+        host = "127.0.0.1" if host_raw == "127.0.0.1" else "0.0.0.0"
+        try:
+            puerto = int(srv.get("puerto", 5001) or 5001)
+        except (TypeError, ValueError):
+            puerto = 5001
+
+        tun = obtener_config_tunel()
+        token = tun.get("token", "")
+        max_mb = 100
+        if asistente_disponible():
+            max_mb = int(obtener_config_asistente().get("max_archivo_mb", 100))
+
+        return {
+            "host": host,
+            "puerto": puerto,
+            "dominio_fijo": tun.get("dominio_fijo", ""),
+            "has_tunnel_token": bool(token),
+            "tunnel_token_masked": _enmascarar_secreto(token),
+            "max_archivo_mb": max_mb,
+            "has_password": sistema_configurado(),
+        }
+
+
+def actualizar_ajustes_visuales(datos: dict) -> dict:
+    global config, PIN_SETUP_TEMPORAL
+    if not isinstance(datos, dict):
+        return {"ok": False, "message": "Datos de configuración no válidos."}
+
+    with _config_lock:
+        srv_actual = config.get("servidor") if isinstance(config.get("servidor"), dict) else {}
+        old_host = "127.0.0.1" if str(srv_actual.get("host", "0.0.0.0")) == "127.0.0.1" else "0.0.0.0"
+        try:
+            old_port = int(srv_actual.get("puerto", 5001) or 5001)
+        except (TypeError, ValueError):
+            old_port = 5001
+
+        host = str(datos.get("host", old_host) or old_host).strip()
+        if host not in ("0.0.0.0", "127.0.0.1"):
+            return {"ok": False, "message": "Modo de red no válido."}
+
+        try:
+            puerto = int(datos.get("puerto", old_port))
+        except (TypeError, ValueError):
+            return {"ok": False, "message": "El puerto debe ser un número entero."}
+        if puerto < 1024 or puerto > 65535:
+            return {"ok": False, "message": "El puerto debe estar entre 1024 y 65535."}
+
+        tun_actual = obtener_config_tunel()
+        dom_raw = str(datos.get("dominio_fijo", tun_actual.get("dominio_fijo", "")) or "").strip()
+        for prefix in ("https://", "http://"):
+            if dom_raw.lower().startswith(prefix):
+                dom_raw = dom_raw[len(prefix):]
+        dom_raw = dom_raw.strip("/")
+        if dom_raw and (".." in dom_raw or "." not in dom_raw or not _DOMINIO_TUNEL_RE.match(dom_raw)):
+            return {
+                "ok": False,
+                "message": "El dominio fijo no es válido (usa por ejemplo: pc.tudominio.com).",
+            }
+
+        old_token = tun_actual.get("token", "")
+        if datos.get("clear_tunnel_token"):
+            new_token = ""
+        elif "tunnel_token" in datos and str(datos.get("tunnel_token") or "").strip():
+            cand_token = str(datos.get("tunnel_token")).strip()
+            if any(bad in cand_token for bad in ("\r", "\n", "\x00")):
+                return {"ok": False, "message": "El token del túnel contiene caracteres inválidos."}
+            new_token = cand_token
+        else:
+            new_token = old_token
+
+        new_password = datos.get("new_password")
+        password_changed = False
+        if isinstance(new_password, str) and new_password.strip():
+            clean_pwd = new_password.strip()
+            if len(clean_pwd) < 4:
+                return {"ok": False, "message": "La contraseña debe tener al menos 4 caracteres."}
+            if not isinstance(config.get("seguridad"), dict):
+                config["seguridad"] = {}
+            nueva_secret = secrets.token_hex(32)
+            config["seguridad"]["token_hash"] = generate_password_hash(clean_pwd, method="scrypt")
+            config["seguridad"]["secret_key"] = nueva_secret
+            config["seguridad"].pop("token", None)
+            app.secret_key = nueva_secret
+            PIN_SETUP_TEMPORAL = None
+            password_changed = True
+
+        if asistente_disponible() and "max_archivo_mb" in datos and datos.get("max_archivo_mb") is not None:
+            try:
+                max_mb = int(datos.get("max_archivo_mb"))
+            except (TypeError, ValueError):
+                return {"ok": False, "message": "El límite de archivo (MB) debe ser un número entero."}
+            if max_mb < 10 or max_mb > 500:
+                return {"ok": False, "message": "El límite de archivo debe estar entre 10 y 500 MB."}
+            actual_asst = config.get("asistente") if isinstance(config.get("asistente"), dict) else {}
+            combinado = dict(actual_asst)
+            combinado["max_archivo_mb"] = max_mb
+            config["asistente"] = sanitizar_config_asistente(
+                combinado,
+                existing_key=str(actual_asst.get("api_key", "") or ""),
+            )
+
+        config["servidor"] = {"host": host, "puerto": puerto}
+        config["tunel"] = {
+            "activo": bool(tun_actual.get("activo", True)),
+            "token": new_token,
+            "dominio_fijo": dom_raw,
+        }
+        guardar_configuracion(config)
+
+        restart_required = (host != old_host) or (puerto != old_port)
+        tunnel_changed = (dom_raw != tun_actual.get("dominio_fijo", "")) or (new_token != old_token)
+
+        return {
+            "ok": True,
+            "restart_required": restart_required,
+            "tunnel_changed": tunnel_changed,
+            "password_changed": password_changed,
+            "settings": obtener_ajustes_visuales(),
+        }
+
 _login_fallos = {}
 _login_lock = threading.Lock()
 _LOGIN_MAX_INTENTOS = 5
@@ -454,7 +591,7 @@ def logout():
         return jsonify({"status": "ok"}), 200
     return redirect(url_for('login'))
 
-VALID_UI_CARDS = ("assistant", "telemetry", "media", "processes", "system")
+VALID_UI_CARDS = ("telemetry", "media", "processes", "system")
 VALID_UI_CARDS_STANDARD = ("telemetry", "media", "processes", "system")
 
 def _valid_ui_cards():

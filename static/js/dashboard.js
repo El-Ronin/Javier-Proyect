@@ -2,10 +2,8 @@
 // J.A.V.I.E.R. Dashboard — Fluid Motion, Customization & Live Telemetry
 // ============================================================
 
-const HAS_ASSISTANT = Boolean(document.querySelector('.card[data-card-id="assistant"]'));
-const DEFAULT_CARDS = HAS_ASSISTANT
-    ? ["assistant", "telemetry", "media", "processes", "system"]
-    : ["telemetry", "media", "processes", "system"];
+const HAS_ASSISTANT = Boolean(document.getElementById("assistant-widget"));
+const DEFAULT_CARDS = ["telemetry", "media", "processes", "system"];
 const VALID_THEMES = ["dark", "light", "system"];
 const VALID_ACCENTS = ["cyan", "violet", "emerald", "amber", "rose"];
 const VALID_DENSITIES = ["compact", "comfortable", "spacious"];
@@ -633,6 +631,7 @@ function inicializarControlesInterfaz() {
         if (e.key === "Escape") {
             cerrarModal();
             cerrarDrawer();
+            cerrarAsistenteWidget();
         }
     });
 
@@ -931,11 +930,42 @@ function actualizarEstadoAsistente() {
                 badge.textContent = a.engine_label || "Asistente";
                 badge.classList.toggle("is-ready", Boolean(a.ready));
             }
+            const isLocal = a.modo === "local";
+            const runningLocal = Boolean(isLocal && a.local && a.local.running_model);
+
+            const fabDot = document.getElementById("assistant-fab-dot");
+            if (fabDot) {
+                fabDot.classList.toggle("is-awake", runningLocal);
+                fabDot.classList.toggle("is-ready", !runningLocal && Boolean(a.ready));
+            }
+
+            const ramBar = document.getElementById("assistant-ram-bar");
+            const ramDot = document.getElementById("assistant-ram-dot");
+            const ramText = document.getElementById("assistant-ram-text");
+            if (ramBar) {
+                ramBar.classList.toggle("is-hidden", !isLocal);
+            }
+            if (ramDot) {
+                ramDot.classList.toggle("is-loaded", runningLocal);
+            }
+            if (ramText) {
+                ramText.textContent = runningLocal
+                    ? `Modelo en RAM (${a.local.running_model})`
+                    : "En reposo · 0 MB RAM";
+            }
+
             const sleepBtn = document.getElementById("btn-chat-sleep");
             if (sleepBtn) {
-                const runningLocal = Boolean(a.modo === "local" && a.local && a.local.running_model);
-                sleepBtn.classList.toggle("is-hidden", !runningLocal);
+                sleepBtn.disabled = !runningLocal;
+                sleepBtn.textContent = runningLocal ? "Liberar RAM" : "RAM libre";
             }
+
+            const topbarRamBtn = document.getElementById("btn-topbar-free-ram");
+            if (topbarRamBtn) {
+                topbarRamBtn.classList.toggle("is-hidden", !runningLocal);
+                topbarRamBtn.disabled = !runningLocal;
+            }
+
             actualizarBannerApagado(a.apagado_programado);
         })
         .catch(() => {});
@@ -1179,14 +1209,76 @@ async function enviarMensajeChat(mensajeTexto) {
     }
 }
 
+function abrirAsistenteWidget() {
+    const widget = document.getElementById("assistant-widget");
+    const fab = document.getElementById("assistant-fab");
+    if (!widget || !fab) return;
+    widget.classList.add("is-open");
+    widget.setAttribute("aria-hidden", "false");
+    fab.classList.add("is-open");
+    fab.setAttribute("aria-expanded", "true");
+    const input = document.getElementById("chat-input");
+    if (input) setTimeout(() => input.focus(), 80);
+}
+
+function cerrarAsistenteWidget() {
+    const widget = document.getElementById("assistant-widget");
+    const fab = document.getElementById("assistant-fab");
+    if (!widget || !fab) return;
+    widget.classList.remove("is-open");
+    widget.setAttribute("aria-hidden", "true");
+    fab.classList.remove("is-open");
+    fab.setAttribute("aria-expanded", "false");
+}
+
+function alternarAsistenteWidget() {
+    const widget = document.getElementById("assistant-widget");
+    if (!widget) return;
+    if (widget.classList.contains("is-open")) {
+        cerrarAsistenteWidget();
+    } else {
+        abrirAsistenteWidget();
+    }
+}
+
+function liberarMemoriaModeloIA() {
+    fetch("/api/asistente/dormir", {
+        method: "POST",
+        headers: { "X-CSRF-Token": obtenerCsrfToken() },
+    })
+        .then((res) => {
+            if (res.status === 401) {
+                window.location.href = "/login";
+                return null;
+            }
+            return res.json();
+        })
+        .then((data) => {
+            if (!data) return;
+            mostrarToast(data.detalle || "Memoria del modelo liberada (0 MB RAM)");
+            actualizarEstadoAsistente();
+        })
+        .catch(() => mostrarToast("No se pudo liberar la memoria del modelo", true));
+}
+
 function inicializarAsistenteChat() {
     if (!HAS_ASSISTANT) return;
+    const fab = document.getElementById("assistant-fab");
+    const closeBtn = document.getElementById("btn-chat-close");
     const form = document.getElementById("chat-form");
     const input = document.getElementById("chat-input");
     const clearBtn = document.getElementById("btn-chat-clear");
     const sleepBtn = document.getElementById("btn-chat-sleep");
+    const topbarRamBtn = document.getElementById("btn-topbar-free-ram");
     const cancelShutBtn = document.getElementById("btn-cancel-shutdown");
     const chipsWrap = document.getElementById("chat-suggestions");
+
+    if (fab) {
+        fab.addEventListener("click", alternarAsistenteWidget);
+    }
+    if (closeBtn) {
+        closeBtn.addEventListener("click", cerrarAsistenteWidget);
+    }
 
     if (form && input) {
         form.addEventListener("submit", (e) => {
@@ -1225,18 +1317,10 @@ function inicializarAsistenteChat() {
     }
 
     if (sleepBtn) {
-        sleepBtn.addEventListener("click", () => {
-            fetch("/api/asistente/dormir", {
-                method: "POST",
-                headers: { "X-CSRF-Token": obtenerCsrfToken() },
-            })
-                .then((res) => res.json())
-                .then((data) => {
-                    mostrarToast(data.detalle || "IA local en reposo");
-                    actualizarEstadoAsistente();
-                })
-                .catch(() => {});
-        });
+        sleepBtn.addEventListener("click", liberarMemoriaModeloIA);
+    }
+    if (topbarRamBtn) {
+        topbarRamBtn.addEventListener("click", liberarMemoriaModeloIA);
     }
 
     if (cancelShutBtn) {

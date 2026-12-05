@@ -35,6 +35,7 @@ API_PROVIDERS: dict[str, dict] = {
         "id": "gemini",
         "name": "Google Gemini (Gratis — Google AI Studio)",
         "key_url": "https://aistudio.google.com/apikey",
+        "models_endpoint": "https://generativelanguage.googleapis.com/v1beta/models",
         "default_model": "gemini-4-hydrogen",
         "models": [
             {"id": "gemini-4-hydrogen", "name": "Gemini 4 Hydrogen (Recomendado · Rápido)"},
@@ -47,10 +48,12 @@ API_PROVIDERS: dict[str, dict] = {
         "name": "Groq (Gratis — Ultra rápido)",
         "key_url": "https://console.groq.com/keys",
         "endpoint": "https://api.groq.com/openai/v1/chat/completions",
+        "models_endpoint": "https://api.groq.com/openai/v1/models",
         "default_model": "llama-3.3-70b-versatile",
         "models": [
             {"id": "llama-3.3-70b-versatile", "name": "Llama 3.3 70B Versatile"},
             {"id": "llama-3.1-8b-instant", "name": "Llama 3.1 8B Instant"},
+            {"id": "qwen/qwen3-32b", "name": "Qwen 3 32B"},
         ],
     },
     "openrouter": {
@@ -58,6 +61,7 @@ API_PROVIDERS: dict[str, dict] = {
         "name": "OpenRouter (Modelos :free)",
         "key_url": "https://openrouter.ai/keys",
         "endpoint": "https://openrouter.ai/api/v1/chat/completions",
+        "models_endpoint": "https://openrouter.ai/api/v1/models",
         "default_model": "openrouter/free",
         "models": [
             {"id": "openrouter/free", "name": "OpenRouter Free Router (Automático)"},
@@ -65,7 +69,86 @@ API_PROVIDERS: dict[str, dict] = {
             {"id": "qwen/qwen3-4b:free", "name": "Qwen 3 4B (:free)"},
         ],
     },
+    "cerebras": {
+        "id": "cerebras",
+        "name": "Cerebras (Gratis — Ultra rápido)",
+        "key_url": "https://cloud.cerebras.ai/",
+        "endpoint": "https://api.cerebras.ai/v1/chat/completions",
+        "models_endpoint": "https://api.cerebras.ai/v1/models",
+        "default_model": "llama-3.3-70b",
+        "models": [
+            {"id": "llama-3.3-70b", "name": "Llama 3.3 70B"},
+            {"id": "llama3.1-8b", "name": "Llama 3.1 8B"},
+            {"id": "qwen-3-32b", "name": "Qwen 3 32B"},
+        ],
+    },
+    "mistral": {
+        "id": "mistral",
+        "name": "Mistral AI (Tier gratuito — La Plateforme)",
+        "key_url": "https://console.mistral.ai/api-keys",
+        "endpoint": "https://api.mistral.ai/v1/chat/completions",
+        "models_endpoint": "https://api.mistral.ai/v1/models",
+        "default_model": "mistral-small-latest",
+        "models": [
+            {"id": "mistral-small-latest", "name": "Mistral Small Latest"},
+            {"id": "open-mistral-nemo", "name": "Open Mistral Nemo"},
+            {"id": "mistral-medium-latest", "name": "Mistral Medium Latest"},
+        ],
+    },
+    "github": {
+        "id": "github",
+        "name": "GitHub Models (Gratis con cuenta GitHub)",
+        "key_url": "https://github.com/settings/tokens",
+        "endpoint": "https://models.inference.ai.azure.com/chat/completions",
+        "default_model": "gpt-4o-mini",
+        "models": [
+            {"id": "gpt-4o-mini", "name": "GPT-4o mini (GitHub Models)"},
+            {"id": "Meta-Llama-3.1-8B-Instruct", "name": "Llama 3.1 8B Instruct"},
+            {"id": "Mistral-small", "name": "Mistral Small"},
+        ],
+    },
+    "openai": {
+        "id": "openai",
+        "name": "OpenAI (ChatGPT API)",
+        "key_url": "https://platform.openai.com/api-keys",
+        "endpoint": "https://api.openai.com/v1/chat/completions",
+        "models_endpoint": "https://api.openai.com/v1/models",
+        "default_model": "gpt-4.1-mini",
+        "models": [
+            {"id": "gpt-4.1-mini", "name": "GPT-4.1 mini (Recomendado)"},
+            {"id": "gpt-4o-mini", "name": "GPT-4o mini"},
+            {"id": "gpt-4.1-nano", "name": "GPT-4.1 nano (Ultra rápido)"},
+        ],
+    },
+    "deepseek": {
+        "id": "deepseek",
+        "name": "DeepSeek API",
+        "key_url": "https://platform.deepseek.com/api_keys",
+        "endpoint": "https://api.deepseek.com/chat/completions",
+        "models_endpoint": "https://api.deepseek.com/models",
+        "default_model": "deepseek-chat",
+        "models": [
+            {"id": "deepseek-chat", "name": "DeepSeek Chat (V3)"},
+            {"id": "deepseek-reasoner", "name": "DeepSeek Reasoner (R1)"},
+        ],
+    },
 }
+
+_SAFE_MODEL_ID_RE = re.compile(r"^[A-Za-z0-9._:/-]{2,120}$")
+_ALL_CURATED_MODEL_IDS = {m["id"] for p in API_PROVIDERS.values() for m in p["models"]}
+_SKIP_MODEL_KEYWORDS = (
+    "embedding",
+    "whisper",
+    "tts",
+    "dall-e",
+    "moderation",
+    "imagen",
+    "veo",
+    "aqa",
+    "lyria",
+    "transcribe",
+    "speech",
+)
 
 VALID_MODES = ("local", "api")
 VALID_IDLE_MINUTES = (0, 2, 5, 15)
@@ -74,7 +157,7 @@ SYSTEM_PROMPT = (
     "Eres J.A.V.I.E.R., el asistente personal inteligente del PC Windows del usuario. "
     "Responde siempre en español claro, directo y amable.\n"
     "Tienes herramientas reales para controlar el equipo y buscar archivos personales del usuario:\n"
-    "- buscar_y_enviar_archivo: úsala cuando pidan enviar, pasar o buscar un archivo (ej. 'envíame el ppt Juan del escritorio'). "
+    "- buscar_y_enviar_archivo: úsala cuando pidan enviar, pasar o buscar un archivo (ej. 'envíame el documento del escritorio'). "
     "Si se encuentran archivos, menciona sus nombres y dile al usuario que puede descargarlos con la tarjeta adjunta.\n"
     "- listar_procesos: úsala para ver qué apps consumen más RAM/CPU o comprobar el nombre exacto de una app.\n"
     "- cerrar_aplicacion: úsala para solicitar el cierre de una app por su nombre (ej. Chrome, Spotify, Word). Por seguridad, el usuario confirmará en un botón antes de cerrarla.\n"
@@ -100,7 +183,7 @@ TOOL_SCHEMAS: list[dict] = [
             "properties": {
                 "consulta": {
                     "type": "string",
-                    "description": "Palabras clave del nombre o descripción del archivo (ej. 'Juan', 'informe ventas', 'ppt Juan').",
+                    "description": "Palabras clave del nombre o descripción del archivo (ej. 'informe mensual', 'contrato', 'presentacion proyecto').",
                 },
                 "carpeta": {
                     "type": "string",
@@ -270,8 +353,13 @@ def sanitizar_config_asistente(raw: dict | None, existing_key: str = "") -> dict
 
     provider_info = API_PROVIDERS[proveedor]
     valid_models = [m["id"] for m in provider_info["models"]]
+    other_provider_models = _ALL_CURATED_MODEL_IDS - set(valid_models)
     modelo_api = str(raw.get("modelo_api", provider_info["default_model"]) or "").strip()
-    if modelo_api not in valid_models:
+    if (
+        not modelo_api
+        or modelo_api in other_provider_models
+        or not _SAFE_MODEL_ID_RE.match(modelo_api)
+    ):
         modelo_api = provider_info["default_model"]
 
     if raw.get("clear_api_key"):
@@ -809,6 +897,106 @@ class AssistantManager:
             "apagado_programado": obtener_apagado_programado(),
         }
 
+    def fetch_provider_models(self, provider: str, api_key: str) -> dict:
+        prov = (provider or "gemini").strip().lower()
+        if prov not in API_PROVIDERS:
+            return {"ok": False, "live": False, "models": [], "message": "Proveedor de API no válido."}
+        prov_info = API_PROVIDERS[prov]
+        base_models = [dict(m) for m in prov_info["models"]]
+        key = (api_key or "").strip()
+        if not key:
+            return {
+                "ok": False,
+                "live": False,
+                "models": base_models,
+                "default_model": prov_info["default_model"],
+                "message": "Ingresa tu API key primero.",
+            }
+
+        models_url = prov_info.get("models_endpoint")
+        if not models_url:
+            return {
+                "ok": True,
+                "live": False,
+                "models": base_models,
+                "default_model": prov_info["default_model"],
+                "message": "Lista recomendada cargada.",
+            }
+
+        headers = {"Accept": "application/json"}
+        if prov == "gemini":
+            headers["x-goog-api-key"] = key
+        else:
+            headers["Authorization"] = f"Bearer {key}"
+            if prov == "openrouter":
+                headers["HTTP-Referer"] = "https://github.com/El-Ronin/Javier-Proyect"
+                headers["X-Title"] = "J.A.V.I.E.R."
+
+        try:
+            req = urllib.request.Request(models_url, method="GET", headers=headers)
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                payload = json.loads(resp.read().decode("utf-8", errors="replace"))
+        except urllib.error.HTTPError as exc:
+            return {
+                "ok": False,
+                "live": False,
+                "models": base_models,
+                "default_model": prov_info["default_model"],
+                "message": _format_http_error(prov_info["name"], exc),
+            }
+        except Exception as exc:
+            return {
+                "ok": False,
+                "live": False,
+                "models": base_models,
+                "default_model": prov_info["default_model"],
+                "message": f"No se pudo consultar modelos de {prov_info['name']}: {exc}",
+            }
+
+        discovered: list[str] = []
+        if prov == "gemini":
+            for item in payload.get("models") or []:
+                methods = item.get("supportedGenerationMethods") or []
+                if methods and "generateContent" not in methods:
+                    continue
+                raw_name = str(item.get("name") or "")
+                mid = raw_name.split("/", 1)[1] if raw_name.startswith("models/") else raw_name
+                if mid:
+                    discovered.append(mid)
+        else:
+            for item in payload.get("data") or []:
+                if isinstance(item, dict) and item.get("id"):
+                    discovered.append(str(item["id"]).strip())
+
+        curated_ids = {m["id"] for m in base_models}
+        extras: list[str] = []
+        seen = set(curated_ids)
+        for mid in discovered:
+            if not mid or mid in seen or not _SAFE_MODEL_ID_RE.match(mid):
+                continue
+            low = mid.lower()
+            if any(skip in low for skip in _SKIP_MODEL_KEYWORDS):
+                continue
+            seen.add(mid)
+            extras.append(mid)
+
+        if prov == "openrouter":
+            extras.sort(key=lambda x: (0 if x.endswith(":free") else 1, x))
+        else:
+            extras.sort()
+
+        merged = list(base_models)
+        for mid in extras[:25]:
+            merged.append({"id": mid, "name": mid})
+
+        return {
+            "ok": True,
+            "live": True,
+            "models": merged,
+            "default_model": prov_info["default_model"],
+            "message": f"Se cargaron {len(merged)} modelos disponibles.",
+        }
+
     def test_api_connection(self, provider: str, api_key: str, model: str) -> dict:
         prov = (provider or "gemini").strip().lower()
         if prov not in API_PROVIDERS:
@@ -818,8 +1006,9 @@ class AssistantManager:
             return {"ok": False, "message": "Ingresa tu API key primero."}
 
         prov_info = API_PROVIDERS[prov]
-        valid_models = [m["id"] for m in prov_info["models"]]
-        selected_model = model if model in valid_models else prov_info["default_model"]
+        selected_model = (model or "").strip()
+        if not selected_model or not _SAFE_MODEL_ID_RE.match(selected_model):
+            selected_model = prov_info["default_model"]
 
         try:
             if prov == "gemini":
