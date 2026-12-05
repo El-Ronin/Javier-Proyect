@@ -10,9 +10,11 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from runtime_paths import get_runtime_mode
+from runtime_paths import get_edition_variant, get_runtime_mode
 from version import (
     APP_VERSION,
+    ASSET_AI_INSTALLER_NAME,
+    ASSET_AI_PORTABLE_NAME,
     ASSET_INSTALLER_NAME,
     ASSET_PORTABLE_NAME,
     GITHUB_API_LATEST,
@@ -20,7 +22,12 @@ from version import (
     GITHUB_REPO,
 )
 
-ALLOWED_ASSET_NAMES = {ASSET_INSTALLER_NAME, ASSET_PORTABLE_NAME}
+ALLOWED_ASSET_NAMES = {
+    ASSET_INSTALLER_NAME,
+    ASSET_PORTABLE_NAME,
+    ASSET_AI_INSTALLER_NAME,
+    ASSET_AI_PORTABLE_NAME,
+}
 ALLOWED_DOWNLOAD_PREFIX = f"https://github.com/{GITHUB_REPO}/releases/download/"
 CHECKSUMS_ASSET_NAME = "SHA256SUMS.txt"
 _VERSION_RE = re.compile(r"^\d+(?:\.\d+){1,3}(?:-[A-Za-z0-9.]+)?$")
@@ -121,10 +128,16 @@ def _find_asset_by_name(assets: list, expected_name: str):
     return None
 
 
-def _select_asset(assets: list, mode: str):
-    expected_name = (
-        ASSET_INSTALLER_NAME if mode == "installed" else ASSET_PORTABLE_NAME
-    )
+def _select_asset(assets: list, mode: str, variant: str | None = None):
+    resolved_variant = (variant or get_edition_variant()).strip().lower()
+    if resolved_variant == "ai":
+        expected_name = (
+            ASSET_AI_INSTALLER_NAME if mode == "installed" else ASSET_AI_PORTABLE_NAME
+        )
+    else:
+        expected_name = (
+            ASSET_INSTALLER_NAME if mode == "installed" else ASSET_PORTABLE_NAME
+        )
     return _find_asset_by_name(assets, expected_name)
 
 
@@ -132,10 +145,14 @@ def check_for_updates(
     current_version: str = APP_VERSION,
     mode: str | None = None,
     timeout: int = 10,
+    variant: str | None = None,
 ) -> dict:
     runtime_mode = mode or get_runtime_mode()
     if runtime_mode == "dev":
         runtime_mode = "portable"
+    resolved_variant = (variant or get_edition_variant()).strip().lower()
+    if resolved_variant not in ("standard", "ai"):
+        resolved_variant = "ai"
 
     req = urllib.request.Request(
         GITHUB_API_LATEST,
@@ -193,7 +210,7 @@ def check_for_updates(
     is_newer = parse_version(latest_version) > parse_version(current_version)
 
     assets = payload.get("assets", [])
-    asset = _select_asset(assets, runtime_mode)
+    asset = _select_asset(assets, runtime_mode, variant=resolved_variant)
     checksums_asset = _find_asset_by_name(assets, CHECKSUMS_ASSET_NAME)
 
     raw_download_url = asset.get("browser_download_url") if asset else None
@@ -226,6 +243,7 @@ def check_for_updates(
         "is_newer_version": is_newer,
         "reason": reason,
         "mode": runtime_mode,
+        "variant": resolved_variant,
         "current_version": current_version,
         "latest_version": latest_version,
         "tag_name": tag_name,

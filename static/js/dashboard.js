@@ -2,7 +2,10 @@
 // J.A.V.I.E.R. Dashboard — Fluid Motion, Customization & Live Telemetry
 // ============================================================
 
-const DEFAULT_CARDS = ["telemetry", "media", "processes", "system"];
+const HAS_ASSISTANT = Boolean(document.querySelector('.card[data-card-id="assistant"]'));
+const DEFAULT_CARDS = HAS_ASSISTANT
+    ? ["assistant", "telemetry", "media", "processes", "system"]
+    : ["telemetry", "media", "processes", "system"];
 const VALID_THEMES = ["dark", "light", "system"];
 const VALID_ACCENTS = ["cyan", "violet", "emerald", "amber", "rose"];
 const VALID_DENSITIES = ["compact", "comfortable", "spacious"];
@@ -887,6 +890,364 @@ async function matarProceso(nombre) {
 }
 
 // ============================================================
+// Asistente J.A.V.I.E.R. (Chat, Archivos y Apagado Programado)
+// ============================================================
+
+let chatBusy = false;
+
+function actualizarBannerApagado(apagado) {
+    const banner = document.getElementById("shutdown-banner");
+    const txt = document.getElementById("shutdown-banner-text");
+    if (!banner || !txt) return;
+
+    if (!apagado || !apagado.activo) {
+        banner.classList.add("is-hidden");
+        return;
+    }
+
+    const segs = Math.max(0, Number(apagado.segundos_restantes || 0));
+    const mins = Math.max(1, Math.ceil(segs / 60));
+    const verbo =
+        apagado.accion === "reiniciar"
+            ? "Reinicio"
+            : apagado.accion === "suspender"
+            ? "Suspensión"
+            : "Apagado";
+    txt.textContent = `⏱ ${verbo} programado a las ${apagado.hora_objetivo_texto || "--:--"} (~${mins} min)`;
+    banner.classList.remove("is-hidden");
+}
+
+function actualizarEstadoAsistente() {
+    fetch("/api/asistente/estado")
+        .then((res) => {
+            if (res.status === 401) return null;
+            return res.json();
+        })
+        .then((data) => {
+            if (!data || data.status !== "ok" || !data.asistente) return;
+            const a = data.asistente;
+            const badge = document.getElementById("assistant-engine-badge");
+            if (badge) {
+                badge.textContent = a.engine_label || "Asistente";
+                badge.classList.toggle("is-ready", Boolean(a.ready));
+            }
+            const sleepBtn = document.getElementById("btn-chat-sleep");
+            if (sleepBtn) {
+                const runningLocal = Boolean(a.modo === "local" && a.local && a.local.running_model);
+                sleepBtn.classList.toggle("is-hidden", !runningLocal);
+            }
+            actualizarBannerApagado(a.apagado_programado);
+        })
+        .catch(() => {});
+}
+
+function cancelarApagadoProgramadoUI() {
+    fetch("/api/sistema/cancelar-apagado", {
+        method: "POST",
+        headers: { "X-CSRF-Token": obtenerCsrfToken() },
+    })
+        .then((res) => {
+            if (res.status === 401) {
+                window.location.href = "/login";
+                return null;
+            }
+            return res.json();
+        })
+        .then((data) => {
+            if (!data) return;
+            mostrarToast(data.detalle || "Apagado cancelado", data.status === "error");
+            actualizarBannerApagado(data.apagado_programado);
+        })
+        .catch(() => mostrarToast("Error al cancelar apagado", true));
+}
+
+function agregarMensajeChat(role, texto, attachments = [], actions = []) {
+    const container = document.getElementById("chat-messages");
+    if (!container) return null;
+
+    const wrap = document.createElement("div");
+    wrap.className = `chat-msg ${role === "user" ? "chat-msg-user" : "chat-msg-assistant"}`;
+
+    const bubble = document.createElement("div");
+    bubble.className = "chat-bubble";
+    bubble.textContent = texto;
+    wrap.appendChild(bubble);
+
+    if (Array.isArray(attachments) && attachments.length > 0) {
+        const list = document.createElement("div");
+        list.className = "chat-attachments";
+        attachments.forEach((att) => {
+            const card = document.createElement("a");
+            card.className = "chat-file-card";
+            card.href = att.url;
+            card.setAttribute("download", att.nombre || "archivo");
+
+            const metaWrap = document.createElement("div");
+            metaWrap.className = "chat-file-meta";
+
+            const nameEl = document.createElement("span");
+            nameEl.className = "chat-file-name";
+            nameEl.textContent = att.nombre || "Archivo";
+
+            const subEl = document.createElement("span");
+            subEl.className = "chat-file-sub";
+            const parts = [att.carpeta, att.tamano_texto].filter(Boolean);
+            subEl.textContent = parts.join(" · ");
+
+            metaWrap.appendChild(nameEl);
+            metaWrap.appendChild(subEl);
+
+            const dlPill = document.createElement("span");
+            dlPill.className = "chat-file-dl";
+            dlPill.textContent = "Descargar";
+
+            card.appendChild(metaWrap);
+            card.appendChild(dlPill);
+            list.appendChild(card);
+        });
+        wrap.appendChild(list);
+    }
+
+    if (Array.isArray(actions) && actions.length > 0) {
+        const actRow = document.createElement("div");
+        actRow.className = "chat-actions";
+        actions.forEach((act) => {
+            if (act.type === "cancel_shutdown") {
+                const btn = document.createElement("button");
+                btn.type = "button";
+                btn.className = "btn-cancel-shutdown";
+                btn.textContent = act.label || "Cancelar apagado";
+                btn.addEventListener("click", cancelarApagadoProgramadoUI);
+                actRow.appendChild(btn);
+            } else if (act.type === "confirm_action" && act.token) {
+                const card = document.createElement("div");
+                card.className = "chat-confirm-card";
+
+                const titleEl = document.createElement("div");
+                titleEl.className = "chat-confirm-title";
+                titleEl.textContent = act.title || "¿Confirmar acción?";
+                card.appendChild(titleEl);
+
+                if (act.detail) {
+                    const detailEl = document.createElement("div");
+                    detailEl.className = "chat-confirm-detail";
+                    detailEl.textContent = act.detail;
+                    card.appendChild(detailEl);
+                }
+
+                const btnRow = document.createElement("div");
+                btnRow.className = "chat-confirm-buttons";
+
+                const statusEl = document.createElement("span");
+                statusEl.className = "chat-confirm-status";
+
+                const btnConfirm = document.createElement("button");
+                btnConfirm.type = "button";
+                btnConfirm.className = "btn-confirm-yes";
+                btnConfirm.textContent = act.confirm_label || "Confirmar";
+
+                const btnCancel = document.createElement("button");
+                btnCancel.type = "button";
+                btnCancel.className = "btn-confirm-no";
+                btnCancel.textContent = act.cancel_label || "Cancelar";
+
+                const resolver = async (decision) => {
+                    btnConfirm.disabled = true;
+                    btnCancel.disabled = true;
+                    try {
+                        const res = await fetch("/api/asistente/confirmar", {
+                            method: "POST",
+                            headers: {
+                                "Content-Type": "application/json",
+                                "X-CSRF-Token": obtenerCsrfToken(),
+                            },
+                            body: JSON.stringify({ token: act.token, decision }),
+                        });
+                        if (res.status === 401) {
+                            window.location.href = "/login";
+                            return;
+                        }
+                        const data = await res.json();
+                        const msg = data.detalle || (decision === "confirm" ? "Ejecutado" : "Cancelado");
+                        statusEl.textContent = (data.status === "ok" ? "✓ " : "✕ ") + msg;
+                        statusEl.classList.add(data.status === "ok" ? "is-ok" : "is-err");
+                        mostrarToast(msg, data.status !== "ok");
+                        if (data.executed && data.kind === "close_app") {
+                            actualizarProcesos();
+                        }
+                    } catch (e) {
+                        statusEl.textContent = "✕ Error de conexión";
+                        statusEl.classList.add("is-err");
+                    }
+                };
+
+                btnConfirm.addEventListener("click", () => resolver("confirm"));
+                btnCancel.addEventListener("click", () => resolver("cancel"));
+
+                btnRow.appendChild(btnConfirm);
+                btnRow.appendChild(btnCancel);
+                card.appendChild(btnRow);
+                card.appendChild(statusEl);
+                actRow.appendChild(card);
+            }
+        });
+        if (actRow.children.length > 0) {
+            wrap.appendChild(actRow);
+        }
+    }
+
+    container.appendChild(wrap);
+    container.scrollTop = container.scrollHeight;
+    return wrap;
+}
+
+function crearIndicadorEscribiendo() {
+    const container = document.getElementById("chat-messages");
+    if (!container) return null;
+
+    const wrap = document.createElement("div");
+    wrap.className = "chat-msg chat-msg-assistant chat-msg-typing";
+
+    const bubble = document.createElement("div");
+    bubble.className = "chat-bubble typing-dots";
+    for (let i = 0; i < 3; i += 1) {
+        const dot = document.createElement("span");
+        bubble.appendChild(dot);
+    }
+    wrap.appendChild(bubble);
+    container.appendChild(wrap);
+    container.scrollTop = container.scrollHeight;
+    return wrap;
+}
+
+async function enviarMensajeChat(mensajeTexto) {
+    const clean = (mensajeTexto || "").trim();
+    if (!clean || chatBusy) return;
+
+    const input = document.getElementById("chat-input");
+    const sendBtn = document.getElementById("btn-chat-send");
+    chatBusy = true;
+    if (sendBtn) sendBtn.disabled = true;
+    if (input) input.value = "";
+
+    agregarMensajeChat("user", clean);
+    const typingEl = crearIndicadorEscribiendo();
+
+    try {
+        const res = await fetch("/api/asistente/chat", {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json",
+                "X-CSRF-Token": obtenerCsrfToken(),
+            },
+            body: JSON.stringify({ mensaje: clean }),
+        });
+
+        if (typingEl) typingEl.remove();
+
+        if (res.status === 401) {
+            window.location.href = "/login";
+            return;
+        }
+        if (res.status === 403) {
+            mostrarToast("Token de seguridad expirado. Recarga la página.", true);
+            agregarMensajeChat("assistant", "Tu sesión expiró. Recarga la página para continuar.");
+            return;
+        }
+
+        const data = await res.json();
+        agregarMensajeChat(
+            "assistant",
+            data.reply || "No obtuve respuesta.",
+            data.attachments || [],
+            data.actions || []
+        );
+        if (data.apagado_programado) {
+            actualizarBannerApagado(data.apagado_programado);
+        }
+        if (Array.isArray(data.tools_used) && data.tools_used.includes("cerrar_aplicacion")) {
+            actualizarProcesos();
+        }
+        actualizarEstadoAsistente();
+    } catch (e) {
+        if (typingEl) typingEl.remove();
+        agregarMensajeChat("assistant", "Error de conexión con J.A.V.I.E.R.");
+    } finally {
+        chatBusy = false;
+        if (sendBtn) sendBtn.disabled = false;
+        if (input) input.focus();
+    }
+}
+
+function inicializarAsistenteChat() {
+    if (!HAS_ASSISTANT) return;
+    const form = document.getElementById("chat-form");
+    const input = document.getElementById("chat-input");
+    const clearBtn = document.getElementById("btn-chat-clear");
+    const sleepBtn = document.getElementById("btn-chat-sleep");
+    const cancelShutBtn = document.getElementById("btn-cancel-shutdown");
+    const chipsWrap = document.getElementById("chat-suggestions");
+
+    if (form && input) {
+        form.addEventListener("submit", (e) => {
+            e.preventDefault();
+            enviarMensajeChat(input.value);
+        });
+    }
+
+    if (chipsWrap) {
+        chipsWrap.addEventListener("click", (e) => {
+            const chip = e.target.closest(".chat-chip[data-prompt]");
+            if (!chip) return;
+            enviarMensajeChat(chip.dataset.prompt);
+        });
+    }
+
+    if (clearBtn) {
+        clearBtn.addEventListener("click", () => {
+            fetch("/api/asistente/limpiar", {
+                method: "POST",
+                headers: { "X-CSRF-Token": obtenerCsrfToken() },
+            })
+                .then(() => {
+                    const container = document.getElementById("chat-messages");
+                    if (container) {
+                        container.innerHTML = "";
+                        agregarMensajeChat(
+                            "assistant",
+                            "Conversación reiniciada. ¿Qué necesitas que haga en tu PC?"
+                        );
+                    }
+                    mostrarToast("Chat limpiado");
+                })
+                .catch(() => {});
+        });
+    }
+
+    if (sleepBtn) {
+        sleepBtn.addEventListener("click", () => {
+            fetch("/api/asistente/dormir", {
+                method: "POST",
+                headers: { "X-CSRF-Token": obtenerCsrfToken() },
+            })
+                .then((res) => res.json())
+                .then((data) => {
+                    mostrarToast(data.detalle || "IA local en reposo");
+                    actualizarEstadoAsistente();
+                })
+                .catch(() => {});
+        });
+    }
+
+    if (cancelShutBtn) {
+        cancelShutBtn.addEventListener("click", cancelarApagadoProgramadoUI);
+    }
+
+    actualizarEstadoAsistente();
+    setInterval(actualizarEstadoAsistente, 5000);
+}
+
+// ============================================================
 // Arranque
 // ============================================================
 
@@ -897,6 +1258,7 @@ document.addEventListener("DOMContentLoaded", () => {
     aplicarLayout({ animate: false });
     inicializarControlesInterfaz();
     inicializarArrastreTarjetas();
+    inicializarAsistenteChat();
     sincronizarPrefsDesdeServidor();
 
     const botonesFiltro = document.querySelectorAll(".btn-filter");

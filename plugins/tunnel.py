@@ -349,19 +349,41 @@ class CloudflareTunnelManager:
         time.sleep(0.3)
         self.start(local_port, token=token, custom_hostname=custom_hostname)
 
-    def _run_supervisor(self):
-        try:
-            exe = self.ensure_binary()
-        except Exception as exc:
-            self.logger.exception("No se pudo preparar cloudflared: %s", exc)
-            self._set_state(
-                status="error",
-                public_url=None,
-                detail=f"Error descargando túnel: {exc}",
-            )
+    def _sleep_while_enabled(self, seconds: float) -> bool:
+        deadline = time.monotonic() + max(0.0, seconds)
+        while time.monotonic() < deadline:
             with self._lock:
-                self._enabled = False
-            return
+                if not self._enabled:
+                    return False
+            time.sleep(min(0.25, max(0.0, deadline - time.monotonic())))
+        with self._lock:
+            return self._enabled
+
+    def _run_supervisor(self):
+        exe = None
+        ensure_failures = 0
+        while True:
+            with self._lock:
+                if not self._enabled:
+                    return
+            try:
+                exe = self.ensure_binary()
+                break
+            except Exception as exc:
+                ensure_failures += 1
+                delay = min(5 * (2 ** (ensure_failures - 1)), 30)
+                self.logger.warning(
+                    "No se pudo preparar cloudflared (reintento en %ss): %s",
+                    delay,
+                    exc,
+                )
+                self._set_state(
+                    status="error",
+                    public_url=None,
+                    detail=f"Sin conexión para iniciar túnel; reintentando en {delay}s...",
+                )
+                if not self._sleep_while_enabled(delay):
+                    return
 
         flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
 
@@ -423,6 +445,32 @@ class CloudflareTunnelManager:
             with self._lock:
                 self._proc = proc
 
+            pub_lock = threading.Lock()
+            pending_url: str | None = None
+            published_url: str | None = None
+            fallback_timer: threading.Timer | None = None
+
+            def publish_quick_url(url_to_publish: str):
+                nonlocal published_url, fallback_timer
+                with pub_lock:
+                    with self._lock:
+                        still_enabled = self._enabled and self._proc is proc
+                    if not still_enabled or proc.poll() is not None:
+                        return
+                    if published_url == url_to_publish:
+                        return
+                    published_url = url_to_publish
+                    if fallback_timer is not None:
+                        fallback_timer.cancel()
+                        fallback_timer = None
+                self._set_state(
+                    status="online",
+                    public_url=url_to_publish,
+                    detail="Túnel HTTPS activo",
+                )
+                self.logger.info("Acceso global Cloudflare HTTPS activo: %s", url_to_publish)
+                self._notify_url(url_to_publish)
+
             try:
                 if proc.stdout:
                     for raw_line in iter(proc.stdout.readline, ""):
@@ -448,16 +496,37 @@ class CloudflareTunnelManager:
                         else:
                             found = extract_tunnel_url(line)
                             if found:
-                                self._set_state(
-                                    status="online",
-                                    public_url=found,
-                                    detail="Túnel HTTPS activo",
-                                )
-                                self.logger.info("Acceso global Cloudflare HTTPS activo: %s", found)
-                                self._notify_url(found)
+                                with pub_lock:
+                                    pending_url = found
+                                    already_published = published_url == found
+                                    if not already_published:
+                                        if fallback_timer is not None:
+                                            fallback_timer.cancel()
+                                        fallback_timer = threading.Timer(
+                                            6.0, publish_quick_url, args=(found,)
+                                        )
+                                        fallback_timer.daemon = True
+                                        fallback_timer.start()
+                                if not already_published:
+                                    self._set_state(
+                                        status="connecting",
+                                        public_url=None,
+                                        detail="Registrando túnel HTTPS en Cloudflare...",
+                                    )
+                            elif "registered tunnel connection" in line.lower():
+                                target_url = None
+                                with pub_lock:
+                                    if pending_url and published_url != pending_url:
+                                        target_url = pending_url
+                                if target_url:
+                                    publish_quick_url(target_url)
             except Exception as exc:
                 self.logger.warning("Lectura de salida de cloudflared interrumpida: %s", exc)
             finally:
+                with pub_lock:
+                    if fallback_timer is not None:
+                        fallback_timer.cancel()
+                        fallback_timer = None
                 try:
                     if proc.stdout:
                         proc.stdout.close()
@@ -474,4 +543,5 @@ class CloudflareTunnelManager:
                 public_url=None,
                 detail="Reconectando túnel...",
             )
-            time.sleep(4.0)
+            if not self._sleep_while_enabled(4.0):
+                break

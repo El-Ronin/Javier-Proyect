@@ -1,5 +1,7 @@
 param(
-    [string]$Version = ""
+    [string]$Version = "",
+    [ValidateSet("all", "standard", "ai")]
+    [string]$Variant = "all"
 )
 
 $ErrorActionPreference = "Stop"
@@ -10,9 +12,10 @@ if (-not (Test-Path $PythonExe)) {
 }
 
 $BuildScript = Join-Path $BaseDir "scripts\build_packages.py"
+$BuildArgs = @($BuildScript, "--variant", $Variant)
 if ($Version -ne "") {
-    & $PythonExe $BuildScript --version $Version
-} else {
-    & $PythonExe $BuildScript
+    $BuildArgs += @("--version", $Version)
 }
+
+& $PythonExe @BuildArgs
 exit $LASTEXITCODE

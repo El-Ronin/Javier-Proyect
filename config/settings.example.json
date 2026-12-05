@@ -13,9 +13,20 @@
         "activo": true,
         "llave": ""
     },
+    "asistente": {
+        "activo": true,
+        "modo": "local",
+        "modelo_local": "qwen2.5-3b",
+        "inactividad_min": 5,
+        "proveedor_api": "gemini",
+        "modelo_api": "gemini-4-hydrogen",
+        "api_key": "",
+        "max_archivo_mb": 100
+    },
     "ui": {
         "theme": "dark",
         "order": [
+            "assistant",
             "telemetry",
             "media",
             "processes",

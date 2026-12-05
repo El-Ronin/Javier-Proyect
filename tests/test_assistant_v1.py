@@ -1,0 +1,907 @@
+"""Pruebas unitarias y de integración para J.A.V.I.E.R. v1.0.0 (Asistente IA, archivos y apagado).
+
+Ejecutar: python -m unittest discover -s tests -v
+"""
+from datetime import datetime
+import io
+import json
+import os
+import re
+import shutil
+import sys
+import tempfile
+import time
+import unittest
+from unittest.mock import MagicMock, patch
+import zipfile
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+
+from werkzeug.security import generate_password_hash  # noqa: E402
+
+import main  # noqa: E402
+import runtime_paths  # noqa: E402
+import updater  # noqa: E402
+from plugins import ai_local, assistant, files, processes, system  # noqa: E402
+from scripts import build_packages  # noqa: E402
+
+
+class _FakeHTTPResponse:
+    def __init__(self, payload: bytes | dict, status: int = 200, headers: dict | None = None):
+        raw = json.dumps(payload).encode("utf-8") if isinstance(payload, dict) else payload
+        self._buf = io.BytesIO(raw)
+        self.status = status
+        self.headers = headers or {"Content-Length": str(len(raw))}
+
+    def read(self, n: int = -1) -> bytes:
+        return self._buf.read(n)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        self.close()
+
+    def close(self):
+        self._buf.close()
+
+
+class FilesPluginTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp_dir = tempfile.mkdtemp(prefix="javier_files_test_")
+        self._desktop = os.path.join(self._tmp_dir, "Desktop")
+        self._docs = os.path.join(self._tmp_dir, "Documents")
+        os.makedirs(self._desktop, exist_ok=True)
+        os.makedirs(self._docs, exist_ok=True)
+        self._roots = {"desktop": self._desktop, "documents": self._docs}
+
+        self._ppt_juan = os.path.join(self._desktop, "Presentación Juan Q4.pptx")
+        self._pdf_notas = os.path.join(self._desktop, "Notas clase.pdf")
+        self._doc_juan = os.path.join(self._docs, "Contrato Juan.docx")
+        self._env_file = os.path.join(self._desktop, ".env")
+        self._key_file = os.path.join(self._desktop, "privada.key")
+        self._settings_file = os.path.join(self._desktop, "settings.json")
+        os.makedirs(os.path.join(self._desktop, ".ssh"), exist_ok=True)
+        self._ssh_file = os.path.join(self._desktop, ".ssh", "id_rsa")
+        self._outside_file = os.path.join(self._tmp_dir, "secreto_fuera.txt")
+
+        for path, data in (
+            (self._ppt_juan, b"PPTX-DEMO-DATA"),
+            (self._pdf_notas, b"PDF-DEMO-DATA"),
+            (self._doc_juan, b"DOCX-DEMO-DATA"),
+            (self._env_file, b"SECRET=123"),
+            (self._key_file, b"PRIVATE-KEY"),
+            (self._settings_file, b'{"seguridad": {}}'),
+            (self._ssh_file, b"SSH-KEY"),
+            (self._outside_file, b"OUTSIDE"),
+        ):
+            with open(path, "wb") as f:
+                f.write(data)
+
+    def tearDown(self):
+        shutil.rmtree(self._tmp_dir, ignore_errors=True)
+
+    def test_buscar_archivos_encuentra_ppt_juan_en_escritorio(self):
+        res = files.buscar_archivos(
+            consulta="ppt Juan",
+            carpeta="escritorio",
+            limite=5,
+            allowed_roots=self._roots,
+        )
+        self.assertGreaterEqual(len(res), 1)
+        self.assertEqual(res[0]["nombre"], "Presentación Juan Q4.pptx")
+        self.assertEqual(res[0]["carpeta"], "Escritorio")
+
+    def test_bloquea_archivos_sensibles_y_fuera_de_raiz(self):
+        for blocked in (
+            self._env_file,
+            self._key_file,
+            self._settings_file,
+            self._ssh_file,
+            self._outside_file,
+            os.path.join(self._desktop, "..", "secreto_fuera.txt"),
+        ):
+            with self.subTest(path=blocked):
+                self.assertFalse(files.es_ruta_permitida(blocked, allowed_roots=self._roots))
+
+        res = files.buscar_archivos(consulta="settings key env", allowed_roots=self._roots)
+        names = {r["nombre"] for r in res}
+        self.assertNotIn(".env", names)
+        self.assertNotIn("privada.key", names)
+        self.assertNotIn("settings.json", names)
+        self.assertNotIn("id_rsa", names)
+
+    def test_file_share_store_oculta_ruta_y_respeta_ttl(self):
+        store = files.FileShareStore(ttl_seconds=60)
+        res = files.buscar_archivos(consulta="Juan", carpeta="escritorio", allowed_roots=self._roots)
+        shared = store.register(res[0])
+
+        self.assertNotIn("ruta_absoluta", shared)
+        self.assertNotIn(self._tmp_dir, json.dumps(shared))
+        self.assertTrue(shared["url"].startswith("/api/asistente/archivo/"))
+
+        path, nombre = store.resolve(shared["token"], allowed_roots=self._roots)
+        self.assertEqual(os.path.realpath(path), os.path.realpath(self._ppt_juan))
+        self.assertEqual(nombre, "Presentación Juan Q4.pptx")
+
+        # Token expirado
+        store._entries[shared["token"]]["expires_at"] = time.monotonic() - 1
+        expired_path, expired_name = store.resolve(shared["token"], allowed_roots=self._roots)
+        self.assertIsNone(expired_path)
+        self.assertIsNone(expired_name)
+
+
+class SystemShutdownTests(unittest.TestCase):
+    def tearDown(self):
+        with patch.object(system.subprocess, "run", return_value=MagicMock(returncode=0)):
+            system.cancelar_apagado_programado()
+
+    def test_calcular_segundos_hasta_hora(self):
+        base = datetime(2026, 12, 4, 22, 0, 0)
+        self.assertEqual(system.calcular_segundos_hasta_hora("23:30", ahora=base), 5400)
+        self.assertEqual(system.calcular_segundos_hasta_hora("21:00", ahora=base), 23 * 3600)
+        self.assertIsNone(system.calcular_segundos_hasta_hora("25:99", ahora=base))
+        self.assertIsNone(system.calcular_segundos_hasta_hora("hola", ahora=base))
+
+    def test_programar_y_cancelar_apagado_mockeado(self):
+        ok_bad, _, _ = system.programar_apagado(5, accion="apagar")
+        self.assertFalse(ok_bad)
+
+        with patch.object(system.subprocess, "run", return_value=MagicMock(returncode=0, stdout="", stderr="")) as mock_run:
+            ok, msg, estado = system.programar_apagado(1800, accion="apagar")
+            self.assertTrue(ok)
+            self.assertIn("30 min", msg)
+            self.assertTrue(estado["activo"])
+            self.assertEqual(estado["accion"], "apagar")
+
+            called_cmds = [call.args[0] for call in mock_run.call_args_list]
+            self.assertIn(["shutdown", "/s", "/t", "1800"], called_cmds)
+
+            st_actual = system.obtener_apagado_programado()
+            self.assertTrue(st_actual["activo"])
+
+            ok_c, msg_c = system.cancelar_apagado_programado()
+            self.assertTrue(ok_c)
+            self.assertIn("cancelada", msg_c.lower())
+            self.assertFalse(system.obtener_apagado_programado()["activo"])
+
+
+class ProcessesSearchTests(unittest.TestCase):
+    def test_subprocess_still_absent_and_alias_search_excludes_protected(self):
+        self.assertFalse(hasattr(processes, "subprocess"))
+
+        p_chrome = MagicMock()
+        p_chrome.info = {"pid": 1001, "name": "chrome.exe"}
+        p_chrome.memory_info.return_value = MagicMock(rss=200 * 1024 * 1024)
+
+        p_lsass = MagicMock()
+        p_lsass.info = {"pid": 500, "name": "lsass.exe"}
+        p_lsass.memory_info.return_value = MagicMock(rss=50 * 1024 * 1024)
+
+        with patch.object(processes.psutil, "process_iter", return_value=[p_chrome, p_lsass]):
+            res_chrome = processes.buscar_procesos_por_nombre("Google Chrome")
+            self.assertEqual(len(res_chrome), 1)
+            self.assertEqual(res_chrome[0]["nombre"], "chrome.exe")
+
+            res_lsass = processes.buscar_procesos_por_nombre("lsass.exe")
+            self.assertEqual(res_lsass, [])
+
+
+class LocalEngineTests(unittest.TestCase):
+    def test_extract_llama_release_valid_and_rejects_untrusted(self):
+        good_url = "https://github.com/ggml-org/llama.cpp/releases/download/b5000/llama-b5000-bin-win-cpu-x64.zip"
+        url, sha = ai_local._extract_llama_release(
+            {
+                "assets": [
+                    {
+                        "name": "llama-b5000-bin-win-cpu-x64.zip",
+                        "browser_download_url": good_url,
+                        "digest": "sha256:" + ("a" * 64),
+                    }
+                ]
+            }
+        )
+        self.assertEqual(url, good_url)
+        self.assertEqual(sha, "a" * 64)
+
+        with self.assertRaises(ValueError):
+            ai_local._extract_llama_release(
+                {
+                    "assets": [
+                        {
+                            "name": "llama-b5000-bin-win-cpu-x64.zip",
+                            "browser_download_url": "https://evil.example/llama.zip",
+                        }
+                    ]
+                }
+            )
+
+    def test_safe_extract_rejects_zip_slip_and_extracts_valid_exe(self):
+        tmp_dir = tempfile.mkdtemp(prefix="javier_zip_test_")
+        self.addCleanup(lambda: shutil.rmtree(tmp_dir, ignore_errors=True))
+
+        bad_zip = os.path.join(tmp_dir, "bad.zip")
+        with zipfile.ZipFile(bad_zip, "w") as zf:
+            zf.writestr("../evil.exe", b"MZevil")
+
+        with self.assertRaises(ValueError):
+            ai_local._safe_extract_llama_zip(bad_zip, os.path.join(tmp_dir, "out_bad"))
+
+        good_zip = os.path.join(tmp_dir, "good.zip")
+        with zipfile.ZipFile(good_zip, "w") as zf:
+            zf.writestr("bin/llama-server.exe", b"MZ" + b"\x00" * 64)
+            zf.writestr("bin/ggml.dll", b"MZ" + b"\x00" * 32)
+
+        out_dir = os.path.join(tmp_dir, "out_good")
+        exe_path = ai_local._safe_extract_llama_zip(good_zip, out_dir)
+        self.assertTrue(os.path.isfile(exe_path))
+        self.assertTrue(os.path.isfile(os.path.join(out_dir, "ggml.dll")))
+
+    def test_local_manager_starts_on_demand_and_unloads(self):
+        tmp_dir = tempfile.mkdtemp(prefix="javier_llm_test_")
+        self.addCleanup(lambda: shutil.rmtree(tmp_dir, ignore_errors=True))
+
+        fake_bin = os.path.join(tmp_dir, "llama-server.exe")
+        fake_models = os.path.join(tmp_dir, "models")
+        os.makedirs(fake_models, exist_ok=True)
+        fake_gguf = os.path.join(fake_models, ai_local.LOCAL_MODELS["qwen2.5-3b"]["filename"])
+        with open(fake_bin, "wb") as f:
+            f.write(b"MZ" + b"\x00" * (2 * 1024 * 1024))
+        with open(fake_gguf, "wb") as f:
+            f.write(b"GGUF" + b"\x00" * (2 * 1024 * 1024))
+
+        fake_proc = MagicMock()
+        fake_proc.poll.return_value = None
+
+        mgr = ai_local.LocalLLMManager()
+        with (
+            patch.object(ai_local, "get_llama_server_path", return_value=fake_bin),
+            patch.object(ai_local, "get_ai_models_dir", return_value=fake_models),
+            patch.object(ai_local, "get_log_dir", return_value=tmp_dir),
+            patch.object(ai_local.subprocess, "Popen", return_value=fake_proc) as mock_popen,
+            patch.object(ai_local.urllib.request, "urlopen", return_value=_FakeHTTPResponse(b"ok", status=200)),
+        ):
+            st_before = mgr.get_state("qwen2.5-3b")
+            self.assertEqual(st_before["status"], "idle")
+
+            base_url = mgr.ensure_running("qwen2.5-3b", idle_timeout_min=5)
+            self.assertTrue(base_url.startswith("http://127.0.0.1:"))
+            mock_popen.assert_called_once()
+            self.assertEqual(mock_popen.call_args.kwargs.get("cwd"), tmp_dir)
+
+            st_run = mgr.get_state("qwen2.5-3b")
+            self.assertEqual(st_run["status"], "running")
+
+            ok_u, _ = mgr.unload()
+            self.assertTrue(ok_u)
+            fake_proc.terminate.assert_called_once()
+            self.assertEqual(mgr.get_state("qwen2.5-3b")["status"], "idle")
+
+
+class AssistantOrchestratorTests(unittest.TestCase):
+    def test_gemini_interactions_function_call_sends_file_attachment(self):
+        tmp_dir = tempfile.mkdtemp(prefix="javier_asst_test_")
+        self.addCleanup(lambda: shutil.rmtree(tmp_dir, ignore_errors=True))
+        desktop = os.path.join(tmp_dir, "Desktop")
+        os.makedirs(desktop, exist_ok=True)
+        ppt = os.path.join(desktop, "Juan.pptx")
+        with open(ppt, "wb") as f:
+            f.write(b"PPTX")
+
+        turn1 = {
+            "id": "int_1",
+            "status": "requires_action",
+            "steps": [
+                {
+                    "type": "function_call",
+                    "id": "call_1",
+                    "name": "buscar_y_enviar_archivo",
+                    "arguments": {"consulta": "Juan", "carpeta": "escritorio", "tipo": "ppt"},
+                }
+            ],
+        }
+        turn2 = {
+            "id": "int_2",
+            "status": "completed",
+            "steps": [
+                {
+                    "type": "model_output",
+                    "content": [{"type": "text", "text": "Aquí tienes la presentación Juan.pptx."}],
+                }
+            ],
+        }
+
+        posted_bodies = []
+
+        def fake_gemini_post(api_key, body, timeout=45):
+            posted_bodies.append(json.loads(json.dumps(body)))
+            return turn1 if len(posted_bodies) == 1 else turn2
+
+        mgr = assistant.AssistantManager()
+        cfg = {
+            "activo": True,
+            "modo": "api",
+            "proveedor_api": "gemini",
+            "modelo_api": "gemini-4-hydrogen",
+            "api_key": "AIzaFakeTestKey123456",
+        }
+
+        with (
+            patch.object(files, "obtener_carpetas_permitidas", return_value={"desktop": desktop}),
+            patch.object(assistant, "_gemini_post", side_effect=fake_gemini_post),
+        ):
+            res = mgr.chat("sid_1", "envíame el ppt Juan del escritorio", cfg)
+
+        self.assertEqual(res["status"], "ok")
+        self.assertIn("Juan.pptx", res["reply"])
+        self.assertEqual(len(res["attachments"]), 1)
+        self.assertEqual(res["attachments"][0]["nombre"], "Juan.pptx")
+        self.assertEqual(posted_bodies[0]["model"], "gemini-4-hydrogen")
+        self.assertEqual(posted_bodies[1]["input"][-1]["type"], "function_result")
+        self.assertEqual(posted_bodies[1]["input"][-1]["call_id"], "call_1")
+
+    def test_local_inline_json_tool_fallback_schedules_shutdown(self):
+        mgr = assistant.AssistantManager()
+        cfg = {
+            "activo": True,
+            "modo": "local",
+            "modelo_local": "qwen2.5-3b",
+            "inactividad_min": 5,
+        }
+
+        responses = [
+            {"choices": [{"message": {"content": '{"tool": "programar_apagado", "arguments": {"minutos": 20, "accion": "apagar"}}'}}]},
+            {"choices": [{"message": {"content": "Apagado programado en 20 minutos."}}]},
+        ]
+
+        with (
+            patch.object(mgr.local_llm, "get_state", return_value={"selected_ready": True}),
+            patch.object(mgr.local_llm, "chat_completion", side_effect=responses),
+            patch.object(assistant, "programar_apagado", return_value=(True, "Apagado programado en 20 min.", {"activo": True})) as mock_prog,
+            patch.object(assistant, "obtener_apagado_programado", return_value={"activo": True, "accion": "apagar", "segundos_restantes": 1200, "hora_objetivo_texto": "22:20"}),
+        ):
+            res = mgr.chat("sid_local", "apaga la pc en 20 minutos", cfg)
+
+        self.assertEqual(res["status"], "ok")
+        mock_prog.assert_called_once_with(1200, accion="apagar")
+        self.assertEqual(res["actions"][0]["type"], "cancel_shutdown")
+
+    def test_key_masking_and_sanitization(self):
+        self.assertEqual(assistant.mask_api_key("AIzaSyABC12345XYZ"), "AIza••••5XYZ")
+        cfg = assistant.sanitizar_config_asistente(
+            {"modo": "api", "proveedor_api": "gemini", "api_key": ""},
+            existing_key="AIzaPreservedKey",
+        )
+        self.assertEqual(cfg["api_key"], "AIzaPreservedKey")
+        cfg_cleared = assistant.sanitizar_config_asistente(
+            {"modo": "api", "clear_api_key": True},
+            existing_key="AIzaPreservedKey",
+        )
+        self.assertEqual(cfg_cleared["api_key"], "")
+
+
+class FlaskAssistantRoutesTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp_dir = tempfile.mkdtemp(prefix="javier_flask_asst_")
+        self._tmp_cfg = os.path.join(self._tmp_dir, "settings.json")
+        self._password = "clave-segura-v1"
+        self._cfg_data = {
+            "seguridad": {
+                "token_hash": generate_password_hash(self._password, method="scrypt"),
+                "secret_key": "test-secret-key-v1-assistant",
+            },
+            "servidor": {"host": "127.0.0.1", "puerto": 5001},
+            "asistente": {
+                "activo": True,
+                "modo": "api",
+                "modelo_local": "qwen2.5-3b",
+                "inactividad_min": 5,
+                "proveedor_api": "gemini",
+                "modelo_api": "gemini-4-hydrogen",
+                "api_key": "SECRET-API-KEY-DO-NOT-LEAK",
+            },
+            "ui": {"theme": "dark"},
+        }
+        with open(self._tmp_cfg, "w", encoding="utf-8") as f:
+            json.dump(self._cfg_data, f)
+
+        self._orig_ruta_config = main.RUTA_CONFIG
+        self._orig_ruta_ejemplo = main.RUTA_EJEMPLO
+        self._orig_config = main.config
+        self._orig_mtime = main._config_mtime
+        self._orig_secret_key = main.app.secret_key
+        self._orig_testing = main.app.config.get("TESTING", False)
+
+        main.RUTA_CONFIG = self._tmp_cfg
+        main.RUTA_EJEMPLO = self._tmp_cfg
+        main.config = json.loads(json.dumps(self._cfg_data))
+        main._config_mtime = os.path.getmtime(self._tmp_cfg)
+        main.app.secret_key = self._cfg_data["seguridad"]["secret_key"]
+        main.app.config["TESTING"] = True
+
+        self.client = main.app.test_client()
+
+    def tearDown(self):
+        main.RUTA_CONFIG = self._orig_ruta_config
+        main.RUTA_EJEMPLO = self._orig_ruta_ejemplo
+        main.config = self._orig_config
+        main._config_mtime = self._orig_mtime
+        main.app.secret_key = self._orig_secret_key
+        main.app.config["TESTING"] = self._orig_testing
+        shutil.rmtree(self._tmp_dir, ignore_errors=True)
+
+    def _auth_csrf(self) -> str:
+        r_get = self.client.get("/login")
+        m = re.search(r'name=["\']csrf_token["\'][^>]*value=["\']([^"\']+)["\']', r_get.get_data(as_text=True))
+        csrf_login = m.group(1)
+        self.client.post("/login", data={"password": self._password, "csrf_token": csrf_login})
+        r_idx = self.client.get("/")
+        m2 = re.search(r'<meta[^>]*name=["\']csrf-token["\'][^>]*content=["\']([^"\']+)["\']', r_idx.get_data(as_text=True))
+        return m2.group(1)
+
+    def test_requires_login_and_csrf_and_never_leaks_api_key(self):
+        self.assertEqual(self.client.get("/api/asistente/estado").status_code, 401)
+        self.assertEqual(self.client.post("/api/asistente/chat", json={"mensaje": "hola"}).status_code, 401)
+
+        csrf = self._auth_csrf()
+
+        # Sin CSRF -> 403 en todos los POST nuevos
+        for ep, payload in (
+            ("/api/asistente/chat", {"mensaje": "hola"}),
+            ("/api/asistente/limpiar", None),
+            ("/api/asistente/dormir", None),
+            ("/api/sistema/programar-apagado", {"minutos": 10}),
+            ("/api/sistema/cancelar-apagado", None),
+        ):
+            with self.subTest(endpoint=ep):
+                r = self.client.post(ep, json=payload) if payload else self.client.post(ep)
+                self.assertEqual(r.status_code, 403)
+
+        # Estado público nunca expone api_key en texto plano
+        r_state = self.client.get("/api/asistente/estado")
+        self.assertEqual(r_state.status_code, 200)
+        body_text = r_state.get_data(as_text=True)
+        self.assertNotIn("SECRET-API-KEY-DO-NOT-LEAK", body_text)
+        self.assertTrue(r_state.get_json()["asistente"]["has_api_key"])
+
+    def test_chat_and_file_download_endpoint(self):
+        csrf = self._auth_csrf()
+        desktop = os.path.join(self._tmp_dir, "Desktop")
+        os.makedirs(desktop, exist_ok=True)
+        ppt = os.path.join(desktop, "Demo.pptx")
+        with open(ppt, "wb") as f:
+            f.write(b"PPTX-CONTENT-OK")
+
+        shared = main.assistant_manager.file_store.register(
+            {
+                "ruta_absoluta": ppt,
+                "nombre": "Demo.pptx",
+                "carpeta": "Escritorio",
+                "tamano_texto": "15 B",
+                "extension": ".pptx",
+            }
+        )
+
+        with patch.object(files, "obtener_carpetas_permitidas", return_value={"desktop": desktop}):
+            r_bad = self.client.get("/api/asistente/archivo/token-inexistente")
+            self.assertEqual(r_bad.status_code, 404)
+
+            r_ok = self.client.get(shared["url"])
+            self.assertEqual(r_ok.status_code, 200)
+            self.assertEqual(r_ok.data, b"PPTX-CONTENT-OK")
+            self.assertEqual(r_ok.headers.get("X-Content-Type-Options"), "nosniff")
+            self.assertIn("attachment", r_ok.headers.get("Content-Disposition", ""))
+            r_ok.close()
+
+        with patch.object(
+            main.assistant_manager,
+            "chat",
+            return_value={
+                "status": "ok",
+                "reply": "Listo",
+                "attachments": [shared],
+                "actions": [],
+                "tools_used": ["buscar_y_enviar_archivo"],
+                "engine": "api:gemini",
+                "apagado_programado": {"activo": False},
+            },
+        ):
+            r_chat = self.client.post(
+                "/api/asistente/chat",
+                json={"mensaje": "envíame Demo.pptx"},
+                headers={"X-CSRF-Token": csrf},
+            )
+            self.assertEqual(r_chat.status_code, 200)
+            self.assertEqual(r_chat.get_json()["reply"], "Listo")
+
+
+class EditionDifferentiationTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp_dir = tempfile.mkdtemp(prefix="javier_edition_test_")
+        self._tmp_cfg = os.path.join(self._tmp_dir, "settings.json")
+        self._password = "clave-edicion-test"
+        self._cfg_data = {
+            "seguridad": {
+                "token_hash": generate_password_hash(self._password, method="scrypt"),
+                "secret_key": "test-secret-key-edition-diff",
+            },
+            "servidor": {"host": "127.0.0.1", "puerto": 5001},
+            "ui": {"theme": "dark"},
+        }
+        with open(self._tmp_cfg, "w", encoding="utf-8") as f:
+            json.dump(self._cfg_data, f)
+
+        self._orig_ruta_config = main.RUTA_CONFIG
+        self._orig_ruta_ejemplo = main.RUTA_EJEMPLO
+        self._orig_config = main.config
+        self._orig_mtime = main._config_mtime
+        self._orig_secret_key = main.app.secret_key
+        self._orig_testing = main.app.config.get("TESTING", False)
+
+        main.RUTA_CONFIG = self._tmp_cfg
+        main.RUTA_EJEMPLO = self._tmp_cfg
+        main.config = json.loads(json.dumps(self._cfg_data))
+        main._config_mtime = os.path.getmtime(self._tmp_cfg)
+        main.app.secret_key = self._cfg_data["seguridad"]["secret_key"]
+        main.app.config["TESTING"] = True
+        self.client = main.app.test_client()
+
+    def tearDown(self):
+        main.RUTA_CONFIG = self._orig_ruta_config
+        main.RUTA_EJEMPLO = self._orig_ruta_ejemplo
+        main.config = self._orig_config
+        main._config_mtime = self._orig_mtime
+        main.app.secret_key = self._orig_secret_key
+        main.app.config["TESTING"] = self._orig_testing
+        shutil.rmtree(self._tmp_dir, ignore_errors=True)
+
+    def _auth_csrf(self) -> str:
+        r_get = self.client.get("/login")
+        m = re.search(r'name=["\']csrf_token["\'][^>]*value=["\']([^"\']+)["\']', r_get.get_data(as_text=True))
+        csrf_login = m.group(1)
+        self.client.post("/login", data={"password": self._password, "csrf_token": csrf_login})
+        r_idx = self.client.get("/")
+        m2 = re.search(r'<meta[^>]*name=["\']csrf-token["\'][^>]*content=["\']([^"\']+)["\']', r_idx.get_data(as_text=True))
+        return m2.group(1)
+
+    def test_runtime_paths_detects_env_and_edition_json(self):
+        edition_file = os.path.join(self._tmp_dir, "edition.json")
+        with open(edition_file, "w", encoding="utf-8") as f:
+            json.dump({"variant": "standard", "has_assistant": False}, f)
+
+        with (
+            patch.dict(os.environ, {}, clear=False),
+            patch.object(runtime_paths, "get_edition_file", return_value=edition_file),
+            patch.object(runtime_paths, "get_exe_dir", return_value=self._tmp_dir),
+        ):
+            os.environ.pop("JAVIER_EDITION", None)
+            self.assertEqual(runtime_paths.get_edition_variant(), "standard")
+            self.assertFalse(runtime_paths.has_ai_assistant())
+
+        with patch.dict(os.environ, {"JAVIER_EDITION": "standard"}):
+            self.assertEqual(runtime_paths.get_edition_variant(), "standard")
+            self.assertFalse(runtime_paths.has_ai_assistant())
+
+        with patch.dict(os.environ, {"JAVIER_EDITION": "ai"}):
+            self.assertEqual(runtime_paths.get_edition_variant(), "ai")
+            self.assertTrue(runtime_paths.has_ai_assistant())
+
+        # En modo congelado (exe) solo se lee get_edition_file() (_MEIPASS), nunca env var ni carpeta externa
+        meipass_dir = os.path.join(self._tmp_dir, "meipass")
+        exe_dir = os.path.join(self._tmp_dir, "exe_dir")
+        os.makedirs(meipass_dir, exist_ok=True)
+        os.makedirs(exe_dir, exist_ok=True)
+        meipass_edition = os.path.join(meipass_dir, "edition.json")
+        exe_edition = os.path.join(exe_dir, "edition.json")
+        with open(meipass_edition, "w", encoding="utf-8") as f:
+            json.dump({"variant": "standard"}, f)
+        with open(exe_edition, "w", encoding="utf-8") as f:
+            json.dump({"variant": "ai"}, f)
+
+        with (
+            patch.object(runtime_paths, "is_frozen", return_value=True),
+            patch.object(runtime_paths, "get_edition_file", return_value=meipass_edition),
+            patch.object(runtime_paths, "get_exe_dir", return_value=exe_dir),
+            patch.dict(os.environ, {"JAVIER_EDITION": "ai"}),
+        ):
+            self.assertEqual(runtime_paths.get_edition_variant(), "standard")
+            self.assertFalse(runtime_paths.has_ai_assistant())
+
+        # Si falta edition.json en binario congelado, falla cerrado a "standard"
+        with (
+            patch.object(runtime_paths, "is_frozen", return_value=True),
+            patch.object(runtime_paths, "get_edition_file", return_value=os.path.join(self._tmp_dir, "missing.json")),
+            patch.object(runtime_paths, "get_exe_dir", return_value=exe_dir),
+            patch.dict(os.environ, {"JAVIER_EDITION": "ai"}),
+        ):
+            self.assertEqual(runtime_paths.get_edition_variant(), "standard")
+
+    def test_standard_edition_hides_ui_and_blocks_assistant_endpoints(self):
+        with patch.dict(os.environ, {"JAVIER_EDITION": "standard"}):
+            ping = self.client.get("/api/ping").get_json()
+            self.assertEqual(ping["variant"], "standard")
+            self.assertFalse(ping["has_assistant"])
+
+            # Sin sesión sigue siendo 401
+            self.assertEqual(self.client.get("/api/asistente/estado").status_code, 401)
+
+            csrf = self._auth_csrf()
+
+            # Panel web y escritorio omiten la tarjeta del asistente IA
+            idx_html = self.client.get("/").get_data(as_text=True)
+            self.assertNotIn('data-card-id="assistant"', idx_html)
+            self.assertNotIn('data-card-toggle="assistant"', idx_html)
+
+            desk_html = self.client.get(f"/desktop?k={main.DESKTOP_UI_TOKEN}").get_data(as_text=True)
+            self.assertNotIn('id="asst-card"', desk_html)
+            self.assertIn("EDICIÓN ESTÁNDAR (SIN IA)", desk_html)
+
+            # POST sin CSRF sigue devolviendo 403; con CSRF devuelve 404 en edición estándar
+            self.assertEqual(self.client.post("/api/asistente/chat", json={"mensaje": "hola"}).status_code, 403)
+            self.assertEqual(self.client.get("/api/asistente/estado").status_code, 404)
+            self.assertEqual(
+                self.client.post(
+                    "/api/asistente/chat",
+                    json={"mensaje": "hola"},
+                    headers={"X-CSRF-Token": csrf},
+                ).status_code,
+                404,
+            )
+
+    def test_updater_selects_matching_edition_assets(self):
+        payload = {
+            "tag_name": "v1.1.0",
+            "assets": [
+                {
+                    "name": "JAVIER-Setup.exe",
+                    "browser_download_url": "https://github.com/El-Ronin/Javier-Proyect/releases/download/v1.1.0/JAVIER-Setup.exe",
+                    "size": 1000,
+                },
+                {
+                    "name": "JAVIER-Portable.exe",
+                    "browser_download_url": "https://github.com/El-Ronin/Javier-Proyect/releases/download/v1.1.0/JAVIER-Portable.exe",
+                    "size": 1000,
+                },
+                {
+                    "name": "JAVIER-AI-Setup.exe",
+                    "browser_download_url": "https://github.com/El-Ronin/Javier-Proyect/releases/download/v1.1.0/JAVIER-AI-Setup.exe",
+                    "size": 2000,
+                },
+                {
+                    "name": "JAVIER-AI-Portable.exe",
+                    "browser_download_url": "https://github.com/El-Ronin/Javier-Proyect/releases/download/v1.1.0/JAVIER-AI-Portable.exe",
+                    "size": 2000,
+                },
+                {
+                    "name": "SHA256SUMS.txt",
+                    "browser_download_url": "https://github.com/El-Ronin/Javier-Proyect/releases/download/v1.1.0/SHA256SUMS.txt",
+                },
+            ],
+        }
+
+        cases = [
+            ("standard", "installed", "JAVIER-Setup.exe"),
+            ("standard", "portable", "JAVIER-Portable.exe"),
+            ("ai", "installed", "JAVIER-AI-Setup.exe"),
+            ("ai", "portable", "JAVIER-AI-Portable.exe"),
+        ]
+        for variant, mode, expected_asset in cases:
+            with self.subTest(variant=variant, mode=mode):
+                with patch.object(
+                    updater.urllib.request,
+                    "urlopen",
+                    return_value=_FakeHTTPResponse(payload),
+                ):
+                    res = updater.check_for_updates("1.0.0", mode=mode, variant=variant)
+                self.assertTrue(res["update_available"])
+                self.assertEqual(res["variant"], variant)
+                self.assertEqual(res["asset_name"], expected_asset)
+
+    def test_build_packages_specs_differentiate_standard_and_ai(self):
+        std = build_packages.VARIANT_SPECS["standard"]
+        ai = build_packages.VARIANT_SPECS["ai"]
+        self.assertFalse(std["include_ai"])
+        self.assertTrue(ai["include_ai"])
+        self.assertEqual(std["installer_base"], "JAVIER-Setup")
+        self.assertEqual(ai["installer_base"], "JAVIER-AI-Setup")
+        self.assertNotEqual(std["app_guid"], ai["app_guid"])
+        self.assertEqual(std["other_app_guid"], ai["app_guid"])
+        self.assertEqual(ai["other_app_guid"], std["app_guid"])
+        self.assertEqual(std["startup_name"], "JAVIER-App")
+        self.assertEqual(ai["startup_name"], "JAVIER-App")
+        self.assertIn("plugins.assistant", std["exclude_modules"])
+        self.assertIn("plugins.assistant", ai["hidden_imports"])
+
+
+class PreReleaseHardeningTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp_dir = tempfile.mkdtemp(prefix="javier_harden_test_")
+        self._tmp_cfg = os.path.join(self._tmp_dir, "settings.json")
+        self._password = "clave-hardening-v1"
+        self._cfg_data = {
+            "seguridad": {
+                "token_hash": generate_password_hash(self._password, method="scrypt"),
+                "secret_key": "test-secret-key-hardening",
+            },
+            "servidor": {"host": "127.0.0.1", "puerto": 5001},
+            "asistente": {
+                "activo": True,
+                "modo": "api",
+                "proveedor_api": "gemini",
+                "modelo_api": "gemini-4-hydrogen",
+                "api_key": "AIzaHardeningTest",
+                "max_archivo_mb": 100,
+            },
+            "ui": {"theme": "dark"},
+        }
+        with open(self._tmp_cfg, "w", encoding="utf-8") as f:
+            json.dump(self._cfg_data, f)
+
+        self._orig_ruta_config = main.RUTA_CONFIG
+        self._orig_ruta_ejemplo = main.RUTA_EJEMPLO
+        self._orig_config = main.config
+        self._orig_mtime = main._config_mtime
+        self._orig_secret_key = main.app.secret_key
+        self._orig_testing = main.app.config.get("TESTING", False)
+
+        main.RUTA_CONFIG = self._tmp_cfg
+        main.RUTA_EJEMPLO = self._tmp_cfg
+        main.config = json.loads(json.dumps(self._cfg_data))
+        main._config_mtime = os.path.getmtime(self._tmp_cfg)
+        main.app.secret_key = self._cfg_data["seguridad"]["secret_key"]
+        main.app.config["TESTING"] = True
+        self.client = main.app.test_client()
+
+    def tearDown(self):
+        main.RUTA_CONFIG = self._orig_ruta_config
+        main.RUTA_EJEMPLO = self._orig_ruta_ejemplo
+        main.config = self._orig_config
+        main._config_mtime = self._orig_mtime
+        main.app.secret_key = self._orig_secret_key
+        main.app.config["TESTING"] = self._orig_testing
+        shutil.rmtree(self._tmp_dir, ignore_errors=True)
+
+    def _auth_csrf(self) -> str:
+        r_get = self.client.get("/login")
+        m = re.search(r'name=["\']csrf_token["\'][^>]*value=["\']([^"\']+)["\']', r_get.get_data(as_text=True))
+        csrf_login = m.group(1)
+        self.client.post("/login", data={"password": self._password, "csrf_token": csrf_login})
+        r_idx = self.client.get("/")
+        m2 = re.search(r'<meta[^>]*name=["\']csrf-token["\'][^>]*content=["\']([^"\']+)["\']', r_idx.get_data(as_text=True))
+        return m2.group(1)
+
+    def test_destructive_tools_require_explicit_ui_confirmation(self):
+        csrf = self._auth_csrf()
+
+        # Simula que cerrar_aplicacion y accion_sistema(suspender) devuelven confirm_action
+        with (
+            patch.object(
+                assistant,
+                "buscar_procesos_por_nombre",
+                return_value=[{"nombre": "chrome.exe", "instancias": 3, "ram_mb": 420.0, "puntaje": 100.0}],
+            ),
+            patch.object(assistant, "terminar_proceso_por_nombre", return_value=(True, "Chrome cerrado.")) as mock_kill,
+            patch.object(assistant, "suspender_equipo", return_value=(True, "Suspendido")) as mock_susp,
+        ):
+            res_tool, _, actions_close = assistant._execute_tool(
+                "cerrar_aplicacion",
+                {"nombre": "chrome"},
+                main.assistant_manager.file_store,
+                pending_actions=main.assistant_manager.pending_actions,
+                session_id="sid_confirm_test",
+            )
+            mock_kill.assert_not_called()
+            self.assertTrue(res_tool["requiere_confirmacion"])
+            self.assertEqual(actions_close[0]["type"], "confirm_action")
+
+            res_susp, _, actions_susp = assistant._execute_tool(
+                "accion_sistema",
+                {"accion": "suspender"},
+                main.assistant_manager.file_store,
+                pending_actions=main.assistant_manager.pending_actions,
+                session_id="sid_confirm_test",
+            )
+            mock_susp.assert_not_called()
+            self.assertTrue(res_susp["requiere_confirmacion"])
+            self.assertEqual(actions_susp[0]["type"], "confirm_action")
+
+            # Verificar endpoint /api/asistente/confirmar con sesión real + CSRF
+            with self.client.session_transaction() as sess:
+                sess["chat_sid"] = "sid_flask_confirm"
+
+            # Sin CSRF -> 403
+            r_no_csrf = self.client.post(
+                "/api/asistente/confirmar",
+                json={"token": "x", "decision": "confirm"},
+            )
+            self.assertEqual(r_no_csrf.status_code, 403)
+
+            # Cancelar no ejecuta kill
+            act_cancel = main.assistant_manager.pending_actions.register(
+                "sid_flask_confirm", "close_app", {"nombre": "chrome.exe"}, "¿Cerrar?"
+            )
+            r_cancel = self.client.post(
+                "/api/asistente/confirmar",
+                json={"token": act_cancel["token"], "decision": "cancel"},
+                headers={"X-CSRF-Token": csrf},
+            )
+            self.assertEqual(r_cancel.status_code, 200)
+            self.assertTrue(r_cancel.get_json()["cancelled"])
+            mock_kill.assert_not_called()
+
+            # Confirmar ejecuta una vez y el token queda invalidado (un solo uso)
+            act_ok = main.assistant_manager.pending_actions.register(
+                "sid_flask_confirm", "close_app", {"nombre": "chrome.exe"}, "¿Cerrar?"
+            )
+            r_ok = self.client.post(
+                "/api/asistente/confirmar",
+                json={"token": act_ok["token"], "decision": "confirm"},
+                headers={"X-CSRF-Token": csrf},
+            )
+            self.assertEqual(r_ok.status_code, 200)
+            self.assertTrue(r_ok.get_json()["executed"])
+            mock_kill.assert_called_once_with("chrome.exe")
+
+            r_reuse = self.client.post(
+                "/api/asistente/confirmar",
+                json={"token": act_ok["token"], "decision": "confirm"},
+                headers={"X-CSRF-Token": csrf},
+            )
+            self.assertEqual(r_reuse.status_code, 400)
+
+    def test_oversized_file_rejected_and_store_prunes_expired(self):
+        desktop = os.path.join(self._tmp_dir, "Desktop")
+        os.makedirs(desktop, exist_ok=True)
+        big_video = os.path.join(desktop, "pelicula_grande.mp4")
+        with open(big_video, "wb") as f:
+            f.write(b"0" * 2048)
+
+        roots = {"desktop": desktop}
+        self.assertFalse(files.es_ruta_permitida(big_video, allowed_roots=roots, max_bytes=1024))
+
+        found = files.buscar_archivos(
+            consulta="pelicula_grande",
+            carpeta="escritorio",
+            allowed_roots=roots,
+            max_bytes=1024,
+        )
+        self.assertEqual(len(found), 1)
+        self.assertTrue(found[0]["demasiado_grande"])
+
+        store = files.FileShareStore(ttl_seconds=10)
+        with patch.object(files, "obtener_carpetas_permitidas", return_value=roots):
+            tool_res, atts, _ = assistant._execute_tool(
+                "buscar_y_enviar_archivo",
+                {"consulta": "pelicula_grande", "carpeta": "escritorio"},
+                store,
+                max_file_bytes=1024,
+            )
+        self.assertEqual(atts, [])
+        self.assertEqual(tool_res["encontrados"], 0)
+        self.assertEqual(len(tool_res["omitidos_por_tamano"]), 1)
+
+        # Limpieza periódica de tokens expirados
+        shared = store.register(
+            {
+                "ruta_absoluta": big_video,
+                "nombre": "pelicula_grande.mp4",
+                "carpeta": "Escritorio",
+                "tamano_texto": "2.0 KB",
+                "extension": ".mp4",
+            }
+        )
+        store._entries[shared["token"]]["expires_at"] = time.monotonic() - 5
+        self.assertEqual(store.prune(), 1)
+        self.assertEqual(len(store._entries), 0)
+
+    def test_unexpanded_env_vars_rejected_in_registry_reader(self):
+        if os.name != "nt":
+            self.skipTest("Solo aplica a Windows")
+        with patch("winreg.OpenKey") as mock_open, patch("winreg.QueryValueEx", return_value=(r"%UnsetCustomEnv%\Desktop", 1)):
+            mock_open.return_value.__enter__.return_value = MagicMock()
+            self.assertIsNone(files._read_windows_shell_folder("Desktop"))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -92,7 +92,7 @@
                         <button type="button" class="help-dot" data-help="portal" title="Ayuda sobre el Link Permanente">?</button>
                     </div>
                     <div class="portal-body">
-                        <div id="portal-qr-wrap" class="portal-qr is-empty" title="Escanéalo con tu celular">
+                        <div id="portal-qr-wrap" class="portal-qr is-empty" role="button" tabindex="0" title="Pulsa para ampliar el QR y escanearlo mejor">
                             <img id="portal-qr" alt="Código QR del link permanente" draggable="false">
                         </div>
                         <div class="portal-info">
@@ -134,17 +134,6 @@
                     </div>
                     <div class="divider"></div>
                     <div class="switch-row">
-                        <label class="switch-label" for="sw-portal">
-                            <span>Mantener Link Permanente actualizado</span>
-                            <button type="button" class="help-dot" data-help="portal" title="Ayuda">?</button>
-                        </label>
-                        <label class="switch">
-                            <input type="checkbox" id="sw-portal">
-                            <span class="switch-track"><span class="switch-thumb"></span></span>
-                        </label>
-                    </div>
-                    <div class="divider"></div>
-                    <div class="switch-row">
                         <label class="switch-label" for="sw-tunnel">
                             <span>Activar Acceso Global (Cloudflare HTTPS)</span>
                             <button type="button" class="help-dot" data-help="tunnel_toggle" title="Ayuda">?</button>
@@ -154,11 +143,129 @@
                             <span class="switch-track"><span class="switch-thumb"></span></span>
                         </label>
                     </div>
+                    <div class="divider"></div>
+                    <div class="switch-row">
+                        <label class="switch-label" for="sw-portal">
+                            <span>Mantener Link Permanente actualizado <small class="switch-hint">(usa Cloudflare)</small></span>
+                            <button type="button" class="help-dot" data-help="portal" title="Ayuda">?</button>
+                        </label>
+                        <label class="switch">
+                            <input type="checkbox" id="sw-portal">
+                            <span class="switch-track"><span class="switch-thumb"></span></span>
+                        </label>
+                    </div>
                 </div>
             </section>
 
             <!-- ==================== PESTAÑA AVANZADO ==================== -->
             <section id="panel-advanced" class="tab-panel">
+                {% if has_assistant %}
+                <div class="card" id="asst-card">
+                    <div class="card-head">
+                        <span class="section-label">ASISTENTE J.A.V.I.E.R. (IA)</span>
+                        <button type="button" class="help-dot" data-help="assistant" title="Ayuda sobre el Asistente IA">?</button>
+                    </div>
+
+                    <div class="switch-row">
+                        <label class="switch-label" for="sw-assistant-active">
+                            <span>Activar Asistente en el Panel Web</span>
+                        </label>
+                        <label class="switch">
+                            <input type="checkbox" id="sw-assistant-active" checked>
+                            <span class="switch-track"><span class="switch-thumb"></span></span>
+                        </label>
+                    </div>
+
+                    <div class="asst-mode-pills" role="group" aria-label="Modo del asistente">
+                        <button type="button" class="asst-mode-pill is-active" data-asst-mode="local">Local 1B–3B (Bajo demanda)</button>
+                        <button type="button" class="asst-mode-pill" data-asst-mode="api">API Gratuita (Gemini / Groq)</button>
+                    </div>
+
+                    <!-- Configuración Modo Local Bajo Demanda -->
+                    <div id="asst-local-panel" class="asst-subpanel">
+                        <div class="asst-status-row">
+                            <span id="asst-local-status" class="asst-status-badge is-muted">Modelo local no descargado</span>
+                        </div>
+
+                        <div class="asst-field-group">
+                            <label class="asst-label" for="asst-local-model">Modelo integrado (1B–3B)</label>
+                            <select id="asst-local-model" class="asst-select">
+                                <option value="qwen2.5-3b">Qwen 2.5 3B (Recomendado · ~1.9 GB)</option>
+                                <option value="qwen2.5-1.5b">Qwen 2.5 1.5B (Ligero · ~1.1 GB)</option>
+                                <option value="llama-3.2-1b">Llama 3.2 1B (Rápido · ~0.8 GB)</option>
+                            </select>
+                        </div>
+
+                        <div class="asst-field-group">
+                            <label class="asst-label" for="asst-idle-min">Liberar memoria RAM automáticamente</label>
+                            <select id="asst-idle-min" class="asst-select">
+                                <option value="2">Tras 2 minutos sin uso</option>
+                                <option value="5" selected>Tras 5 minutos sin uso (Recomendado)</option>
+                                <option value="15">Tras 15 minutos sin uso</option>
+                                <option value="0">Manual (no liberar solo)</option>
+                            </select>
+                        </div>
+
+                        <div id="asst-dl-wrap" class="asst-dl-wrap is-hidden">
+                            <div class="bar-bg" style="height: 7px;"><div id="asst-dl-bar" class="bar-fill bar-cpu"></div></div>
+                            <div class="asst-dl-foot">
+                                <span id="asst-dl-text" class="asst-dl-text">Preparando...</span>
+                                <button type="button" id="btn-asst-cancel-dl" class="btn btn-secondary btn-xs">Cancelar</button>
+                            </div>
+                        </div>
+
+                        <div class="btn-row">
+                            <button type="button" id="btn-asst-download" class="btn btn-primary">Descargar modelo</button>
+                            <button type="button" id="btn-asst-unload" class="btn btn-secondary" disabled>Dormir ahora</button>
+                            <button type="button" id="btn-asst-delete" class="btn btn-danger" disabled>Eliminar</button>
+                        </div>
+                    </div>
+
+                    <!-- Configuración Modo API Gratuita -->
+                    <div id="asst-api-panel" class="asst-subpanel is-hidden">
+                        <div class="asst-field-group">
+                            <label class="asst-label" for="asst-api-provider">Proveedor gratuito</label>
+                            <select id="asst-api-provider" class="asst-select">
+                                <option value="gemini">Google Gemini (Gratis — Google AI Studio)</option>
+                                <option value="groq">Groq (Gratis — Ultra rápido)</option>
+                                <option value="openrouter">OpenRouter (Modelos :free)</option>
+                            </select>
+                        </div>
+
+                        <div class="asst-field-group">
+                            <label class="asst-label" for="asst-api-model">Modelo</label>
+                            <select id="asst-api-model" class="asst-select"></select>
+                        </div>
+
+                        <div class="asst-field-group">
+                            <div class="asst-label-row">
+                                <label class="asst-label" for="asst-api-key">API Key</label>
+                                <button type="button" id="btn-asst-get-key" class="asst-link-btn">Obtener clave gratis ↗</button>
+                            </div>
+                            <div class="asst-input-row">
+                                <input type="password" id="asst-api-key" class="asst-input" placeholder="Pega tu API key aquí" autocomplete="off">
+                                <button type="button" id="btn-asst-eye" class="tb-btn" title="Mostrar u ocultar clave">👁</button>
+                            </div>
+                        </div>
+
+                        <div class="btn-row">
+                            <button type="button" id="btn-asst-test" class="btn btn-primary">Guardar y Probar</button>
+                            <button type="button" id="btn-asst-clear-key" class="btn btn-secondary" disabled>Borrar clave</button>
+                        </div>
+                        <p id="asst-api-status" class="asst-api-status"></p>
+                    </div>
+                </div>
+                {% else %}
+                <div class="card">
+                    <div class="card-head">
+                        <span class="section-label">EDICIÓN ESTÁNDAR (SIN IA)</span>
+                    </div>
+                    <p class="card-desc" style="margin-bottom: 0;">
+                        Estás usando el paquete ligero de J.A.V.I.E.R. sin módulos de Asistente IA. Si deseas chat IA, envío de archivos por lenguaje natural y apagado programado por voz/texto, descarga <strong>JAVIER-AI-Setup.exe</strong> o <strong>JAVIER-AI-Portable.exe</strong> desde GitHub Releases (conservando tu configuración actual).
+                    </p>
+                </div>
+                {% endif %}
+
                 <div class="card">
                     <div class="card-head">
                         <span class="section-label">RED LOCAL Y SERVIDOR</span>
@@ -242,6 +349,27 @@
             </div>
             <p id="info-modal-body" class="modal-body"></p>
             <button type="button" id="btn-info-ok" class="btn btn-primary btn-full">Entendido</button>
+        </div>
+    </div>
+
+    <!-- Modal QR Ampliado -->
+    <div id="qr-modal" class="modal-backdrop" aria-hidden="true">
+        <div class="modal-box qr-modal-box">
+            <div class="modal-head">
+                <h3>Código QR del Link Permanente</h3>
+                <button type="button" id="btn-qr-close" class="tb-btn">✕</button>
+            </div>
+            <div class="qr-modal-frame">
+                <img id="qr-modal-img" class="qr-modal-img" alt="Código QR ampliado" draggable="false">
+            </div>
+            <input id="qr-modal-url" class="url-field" type="text" readonly>
+            <p class="modal-body" style="margin-bottom: 12px;">
+                Escanea este código con tu celular y guarda en favoritos el link del portal (<code>el-ronin.github.io/...</code>), no la dirección temporal <code>.trycloudflare.com</code> tras redirigir.
+            </p>
+            <div class="btn-row btn-row-end">
+                <button type="button" id="btn-qr-copy" class="btn btn-primary">Copiar Link Permanente</button>
+                <button type="button" id="btn-qr-done" class="btn btn-secondary">Cerrar</button>
+            </div>
         </div>
     </div>
 

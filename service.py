@@ -44,7 +44,7 @@ STARTUP_DIR = os.path.join(
 )
 STARTUP_SHORTCUT = os.path.join(STARTUP_DIR, "JAVIER.lnk")
 
-EXCLUDED_DIRS = {"venv", ".venv", ".git", "__pycache__", "logs", ".vscode"}
+EXCLUDED_DIRS = {"venv", ".venv", ".git", "__pycache__", "logs", ".vscode", "ai", "bin"}
 MUTEX_NAME = "Local\\JavierProjectSupervisorMutex"
 ERROR_ALREADY_EXISTS = 183
 

@@ -18,3 +18,7 @@ build/
 dist/
 *.spec
 installed.mode
+
+# Motores locales de IA y binarios descargados en tiempo de ejecución
+ai/
+bin/

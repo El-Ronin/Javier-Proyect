@@ -25,16 +25,23 @@ const HELP_CONTENT = {
     },
     portal: {
         title: "Link Permanente Global",
-        body: "Este link NO cambia nunca, aunque el túnel de Cloudflare genere una dirección nueva cada vez que enciendes tu PC.\n\nAl arrancar, J.A.V.I.E.R. publica la dirección actual del túnel CIFRADA (AES-256-GCM). El portal la descifra en tu navegador con la llave que va después del '#', espera en vivo si tu PC aún no está lista y te redirige al panel.\n\nEscanea el QR con tu celular o guárdalo en favoritos. Quien tenga el link podrá llegar a la pantalla de login, así que compártelo solo con quien confíes."
+        body: "Este link NO cambia nunca, aunque el túnel de Cloudflare genere una dirección nueva cada vez que reinicias tu PC.\n\n• Cómo funciona: el Link Permanente usa el Acceso Global (Cloudflare HTTPS) por debajo para llegar a tu PC y actualiza tu dirección cifrada en el portal.\n• Muy importante: guarda en favoritos el link del portal (el-ronin.github.io/Javier-Proyect/#...), NO la dirección temporal *.trycloudflare.com que aparece en el navegador después de redirigir (esa cambia al reiniciar).\n• Puedes pulsar el código QR para ampliarlo y escanearlo mejor."
     },
     portal_key: {
         title: "Llave del Link Permanente",
         body: "La llave es el texto que sigue al '#' del link y solo existe en tu PC y en tus dispositivos. Si crees que el link se filtró, regenera la llave: el link anterior deja de funcionar al instante y se crea uno nuevo (tendrás que volver a guardarlo)."
+    },
+    assistant: {
+        title: "Asistente J.A.V.I.E.R. (Local vs API)",
+        body: "Elige cómo piensa el chat del panel web:\n\n• Local 1B–3B (Bajo demanda): Se ejecuta 100% en tu PC sin cuentas ni internet. Solo se carga en RAM cuando envías un mensaje y se descarga automáticamente (0 MB RAM) tras unos minutos sin uso.\n\n• API Gratuita (Gemini / Groq / OpenRouter): No ocupa espacio en disco ni RAM en tu PC y responde al instante usando tu propia API key gratuita."
     }
 };
 
 let currentState = null;
 let toastTimer = null;
+let assistantFormInitialized = false;
+let currentAssistantMode = "local";
+let currentProviders = [];
 
 function api() {
     return window.pywebview && window.pywebview.api ? window.pywebview.api : null;
@@ -66,6 +73,17 @@ function openInfoModal(title, body) {
 
 function closeInfoModal() {
     document.getElementById("info-modal").classList.remove("is-open");
+}
+
+function openQrModal() {
+    if (!currentState?.portal?.qr || !currentState?.portal?.enabled || !currentState?.configured) return;
+    document.getElementById("qr-modal-img").src = currentState.portal.qr;
+    document.getElementById("qr-modal-url").value = currentState.portal.link || "";
+    document.getElementById("qr-modal").classList.add("is-open");
+}
+
+function closeQrModal() {
+    document.getElementById("qr-modal").classList.remove("is-open");
 }
 
 function switchTab(tabName) {
@@ -179,8 +197,116 @@ function renderState(s) {
         : `Predeterminado (${s.port})`;
     document.getElementById("adv-tunnel-mode").textContent = `Modo actual: ${s.tunnel_mode}`;
 
+    // Asistente J.A.V.I.E.R.
+    renderAssistant(s.assistant);
+
     // Modal de actualización
     renderUpdateModal(s.update);
+}
+
+function setAssistantModeUI(mode) {
+    currentAssistantMode = mode === "api" ? "api" : "local";
+    document.querySelectorAll(".asst-mode-pill").forEach((btn) => {
+        btn.classList.toggle("is-active", btn.dataset.asstMode === currentAssistantMode);
+    });
+    document.getElementById("asst-local-panel").classList.toggle("is-hidden", currentAssistantMode !== "local");
+    document.getElementById("asst-api-panel").classList.toggle("is-hidden", currentAssistantMode !== "api");
+}
+
+function populateApiModels(providerId, selectedModel) {
+    const select = document.getElementById("asst-api-model");
+    if (!select) return;
+    const prov = currentProviders.find((p) => p.id === providerId) || currentProviders[0];
+    if (!prov) return;
+
+    select.innerHTML = "";
+    (prov.models || []).forEach((m) => {
+        const opt = document.createElement("option");
+        opt.value = m.id;
+        opt.textContent = m.name;
+        select.appendChild(opt);
+    });
+    const valid = (prov.models || []).some((m) => m.id === selectedModel);
+    select.value = valid ? selectedModel : prov.default_model;
+}
+
+function collectAssistantConfig(extra = {}) {
+    return {
+        activo: document.getElementById("sw-assistant-active").checked,
+        modo: currentAssistantMode,
+        modelo_local: document.getElementById("asst-local-model").value,
+        inactividad_min: Number(document.getElementById("asst-idle-min").value),
+        proveedor_api: document.getElementById("asst-api-provider").value,
+        modelo_api: document.getElementById("asst-api-model").value,
+        ...extra,
+    };
+}
+
+function renderAssistant(asst) {
+    if (!asst || !document.getElementById("asst-card")) return;
+    if (Array.isArray(asst.providers) && asst.providers.length > 0) {
+        currentProviders = asst.providers;
+    }
+
+    if (!assistantFormInitialized) {
+        document.getElementById("sw-assistant-active").checked = Boolean(asst.activo);
+        setAssistantModeUI(asst.modo || "local");
+        document.getElementById("asst-local-model").value = asst.modelo_local || "qwen2.5-3b";
+        document.getElementById("asst-idle-min").value = String(
+            asst.inactividad_min !== undefined ? asst.inactividad_min : 5
+        );
+        const provSel = document.getElementById("asst-api-provider");
+        provSel.value = asst.proveedor_api || "gemini";
+        populateApiModels(provSel.value, asst.modelo_api);
+        assistantFormInitialized = true;
+    }
+
+    // Actualizaciones en vivo (estado local, descargas y clave guardada)
+    const loc = asst.local || {};
+    const statusBadge = document.getElementById("asst-local-status");
+    const dlWrap = document.getElementById("asst-dl-wrap");
+    const dlBar = document.getElementById("asst-dl-bar");
+    const dlText = document.getElementById("asst-dl-text");
+    const btnDl = document.getElementById("btn-asst-download");
+    const btnUnload = document.getElementById("btn-asst-unload");
+    const btnDel = document.getElementById("btn-asst-delete");
+
+    statusBadge.className = "asst-status-badge";
+    if (loc.status === "running") {
+        statusBadge.classList.add("is-online");
+    } else if (loc.status === "downloading" || loc.status === "starting") {
+        statusBadge.classList.add("is-warn");
+    } else if (loc.status === "error") {
+        statusBadge.classList.add("is-err");
+    } else if (loc.status === "idle") {
+        statusBadge.classList.add("is-online");
+    } else {
+        statusBadge.classList.add("is-muted");
+    }
+    statusBadge.textContent = loc.detail || "Modelo local no descargado";
+
+    if (loc.downloading) {
+        dlWrap.classList.remove("is-hidden");
+        dlBar.style.width = `${Math.round(loc.download_pct || 0)}%`;
+        dlText.textContent = loc.download_stage || "Descargando...";
+    } else {
+        dlWrap.classList.add("is-hidden");
+    }
+
+    const selectedModel = document.getElementById("asst-local-model").value;
+    const isInstalled = Array.isArray(loc.installed_models) && loc.installed_models.includes(selectedModel);
+    const isThisReady = Boolean(loc.runtime_ready && isInstalled);
+
+    btnDl.disabled = Boolean(loc.downloading) || isThisReady;
+    btnDl.textContent = isThisReady ? "Modelo descargado" : "Descargar modelo";
+    btnUnload.disabled = !loc.running_model;
+    btnDel.disabled = Boolean(loc.downloading) || !isInstalled;
+
+    const keyInput = document.getElementById("asst-api-key");
+    keyInput.placeholder = asst.has_api_key
+        ? `Guardada (${asst.api_key_masked}) — escribe para cambiar`
+        : "Pega tu API key aquí";
+    document.getElementById("btn-asst-clear-key").disabled = !asst.has_api_key;
 }
 
 function formatAgo(epochSeconds) {
@@ -216,11 +342,16 @@ function renderPortal(s) {
         status.textContent = "○ LINK PERMANENTE DESACTIVADO";
         urlField.value = "Actívalo con el interruptor inferior";
         detail.textContent = "Mientras esté desactivado, el portal no recibe la dirección de tu PC.";
+    } else if (!s.tunnel_enabled) {
+        status.classList.add("status-warn");
+        status.textContent = "○ PAUSADO (REQUIERE ACCESO GLOBAL)";
+        urlField.value = p.link;
+        detail.textContent = "Activa 'Acceso Global (Cloudflare HTTPS)' para que el Link Permanente conecte con tu PC.";
     } else if (st.status === "published" && tun.status === "online") {
         status.classList.add("status-online");
         status.textContent = "● LINK PERMANENTE ACTIVO";
         urlField.value = p.link;
-        detail.textContent = "Siempre lleva a tu PC. Guárdalo o escanea el QR con tu celular.";
+        detail.textContent = "Guarda ESTE link en favoritos (no el .trycloudflare.com). Pulsa el QR para ampliarlo.";
     } else if (st.status === "error") {
         status.classList.add("status-err");
         status.textContent = "✕ SIN CONEXIÓN CON EL PORTAL";
@@ -243,6 +374,11 @@ function renderPortal(s) {
     if (qr && qrImg.dataset.src !== qr) {
         qrImg.dataset.src = qr;
         qrImg.src = qr;
+    }
+    const qrModal = document.getElementById("qr-modal");
+    if (qrModal && qrModal.classList.contains("is-open") && qr) {
+        document.getElementById("qr-modal-img").src = qr;
+        document.getElementById("qr-modal-url").value = p.link || "";
     }
 
     // Pestaña Avanzado
@@ -357,8 +493,36 @@ function bindEvents() {
         if (link) api()?.open_url(link);
     });
     document.getElementById("sw-portal").addEventListener("change", async (e) => {
-        await api()?.set_portal(e.target.checked);
-        showToast(e.target.checked ? "✓ Link permanente activado" : "Link permanente desactivado");
+        const wasTunnelOff = !currentState?.tunnel_enabled;
+        const res = await api()?.set_portal(e.target.checked);
+        if (e.target.checked && (wasTunnelOff || res?.tunnel_enabled)) {
+            showToast(wasTunnelOff
+                ? "✓ Link permanente y Acceso Global (Cloudflare) activados"
+                : "✓ Link permanente activado");
+        } else {
+            showToast(e.target.checked ? "✓ Link permanente activado" : "Link permanente desactivado");
+        }
+        pollState();
+    });
+
+    const qrWrap = document.getElementById("portal-qr-wrap");
+    qrWrap.addEventListener("click", openQrModal);
+    qrWrap.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            openQrModal();
+        }
+    });
+    document.getElementById("btn-qr-close").addEventListener("click", closeQrModal);
+    document.getElementById("btn-qr-done").addEventListener("click", closeQrModal);
+    document.getElementById("btn-qr-copy").addEventListener("click", async () => {
+        const link = currentState?.portal?.link;
+        if (!link) return;
+        await api()?.copy_text(link);
+        showToast("✓ Link permanente copiado");
+    });
+    document.getElementById("qr-modal").addEventListener("click", (e) => {
+        if (e.target.id === "qr-modal") closeQrModal();
     });
 
     const btnRegenKey = document.getElementById("btn-regen-portal-key");
@@ -387,12 +551,130 @@ function bindEvents() {
     });
     document.getElementById("sw-tunnel").addEventListener("change", async (e) => {
         await api()?.set_tunnel(e.target.checked);
-        showToast(e.target.checked ? "✓ Acceso global activado" : "Acceso global desactivado");
+        if (!e.target.checked && currentState?.portal?.enabled) {
+            showToast("Acceso global desactivado (Link Permanente en pausa)");
+        } else {
+            showToast(e.target.checked ? "✓ Acceso global activado" : "Acceso global desactivado");
+        }
+        pollState();
     });
 
     // Avanzado
     document.getElementById("btn-open-data").addEventListener("click", () => api()?.open_data_dir());
     document.getElementById("btn-open-logs").addEventListener("click", () => api()?.open_logs());
+
+    // Asistente J.A.V.I.E.R. (Avanzado)
+    if (document.getElementById("asst-card")) {
+        const saveAssistant = async (extra = {}, toastMsg = "") => {
+            const res = await api()?.save_assistant_config(collectAssistantConfig(extra));
+            if (res && res.assistant) {
+                renderAssistant(res.assistant);
+            }
+            if (toastMsg) showToast(toastMsg);
+        };
+
+        document.getElementById("sw-assistant-active").addEventListener("change", (e) => {
+            saveAssistant({}, e.target.checked ? "✓ Asistente activado" : "Asistente desactivado");
+        });
+
+        document.querySelectorAll(".asst-mode-pill").forEach((btn) => {
+            btn.addEventListener("click", () => {
+                setAssistantModeUI(btn.dataset.asstMode);
+                saveAssistant({}, btn.dataset.asstMode === "api" ? "Modo API seleccionado" : "Modo Local seleccionado");
+            });
+        });
+
+        document.getElementById("asst-local-model").addEventListener("change", () => {
+            saveAssistant({}, "Modelo local actualizado");
+            pollState();
+        });
+
+        document.getElementById("asst-idle-min").addEventListener("change", () => {
+            saveAssistant({}, "Tiempo de reposo actualizado");
+        });
+
+        document.getElementById("btn-asst-download").addEventListener("click", async () => {
+            const modelId = document.getElementById("asst-local-model").value;
+            await saveAssistant({});
+            const res = await api()?.download_local_model(modelId);
+            showToast(res?.message || "Iniciando descarga...");
+            pollState();
+        });
+
+        document.getElementById("btn-asst-cancel-dl").addEventListener("click", async () => {
+            await api()?.cancel_local_download();
+            showToast("Cancelando descarga...");
+            pollState();
+        });
+
+        document.getElementById("btn-asst-unload").addEventListener("click", async () => {
+            const res = await api()?.unload_local_model();
+            showToast(res?.message || "Modelo en reposo");
+            pollState();
+        });
+
+        document.getElementById("btn-asst-delete").addEventListener("click", async () => {
+            const modelId = document.getElementById("asst-local-model").value;
+            const res = await api()?.delete_local_model(modelId);
+            showToast(res?.message || "Modelo eliminado");
+            pollState();
+        });
+
+        document.getElementById("asst-api-provider").addEventListener("change", (e) => {
+            populateApiModels(e.target.value, "");
+            document.getElementById("asst-api-status").textContent = "";
+            saveAssistant({}, "Proveedor actualizado");
+        });
+
+        document.getElementById("asst-api-model").addEventListener("change", () => {
+            saveAssistant({}, "Modelo de API actualizado");
+        });
+
+        document.getElementById("btn-asst-get-key").addEventListener("click", () => {
+            const provId = document.getElementById("asst-api-provider").value;
+            const prov = currentProviders.find((p) => p.id === provId);
+            const url = prov?.key_url || "https://aistudio.google.com/apikey";
+            api()?.open_url(url);
+        });
+
+        document.getElementById("btn-asst-eye").addEventListener("click", () => {
+            const inp = document.getElementById("asst-api-key");
+            inp.type = inp.type === "password" ? "text" : "password";
+        });
+
+        document.getElementById("btn-asst-test").addEventListener("click", async () => {
+            const prov = document.getElementById("asst-api-provider").value;
+            const model = document.getElementById("asst-api-model").value;
+            const keyInput = document.getElementById("asst-api-key");
+            const typedKey = keyInput.value.trim();
+            const statusEl = document.getElementById("asst-api-status");
+
+            statusEl.className = "asst-api-status";
+            statusEl.textContent = "Guardando y verificando conexión...";
+
+            const extra = typedKey ? { api_key: typedKey } : {};
+            await saveAssistant(extra);
+            if (typedKey) keyInput.value = "";
+
+            const res = await api()?.test_assistant_api(prov, typedKey, model);
+            if (res?.ok) {
+                statusEl.classList.add("is-ok");
+                statusEl.textContent = `✓ ${res.message}`;
+                showToast("✓ API lista para usar");
+            } else {
+                statusEl.classList.add("is-err");
+                statusEl.textContent = `✕ ${res?.message || "No se pudo verificar la API."}`;
+            }
+            pollState();
+        });
+
+        document.getElementById("btn-asst-clear-key").addEventListener("click", async () => {
+            document.getElementById("asst-api-key").value = "";
+            document.getElementById("asst-api-status").textContent = "";
+            await saveAssistant({ clear_api_key: true }, "API key eliminada");
+            pollState();
+        });
+    }
 
     // Actualizaciones
     document.getElementById("btn-check-updates").addEventListener("click", async () => {
@@ -424,7 +706,10 @@ function bindEvents() {
         if (e.target.id === "info-modal") closeInfoModal();
     });
     document.addEventListener("keydown", (e) => {
-        if (e.key === "Escape") closeInfoModal();
+        if (e.key === "Escape") {
+            closeInfoModal();
+            closeQrModal();
+        }
     });
 }
 

@@ -25,6 +25,7 @@ from plugins.telemetry import obtener_estado_sistema
 from plugins.tunnel import CloudflareTunnelManager
 from runtime_paths import (
     get_data_dir,
+    get_edition_variant,
     get_exe_dir,
     get_icon_path,
     get_log_dir,
@@ -183,6 +184,12 @@ def inicio_windows_activo() -> bool:
 def activar_inicio_windows(activar: bool) -> bool:
     if not STARTUP_DIR:
         return False
+    legacy_ai_shortcut = os.path.join(STARTUP_DIR, "JAVIER-AI-App.lnk")
+    if os.path.exists(legacy_ai_shortcut):
+        try:
+            os.remove(legacy_ai_shortcut)
+        except OSError:
+            pass
     if activar:
         os.makedirs(STARTUP_DIR, exist_ok=True)
         import pythoncom
@@ -267,6 +274,8 @@ class TrayIconThread(threading.Thread):
                 win32con.WM_COMMAND: self._on_command,
                 WM_TRAY_CALLBACK: self._on_tray_notify,
                 WM_TRAY_BALLOON: self._on_balloon_msg,
+                getattr(win32con, "WM_QUERYENDSESSION", 0x0011): self._on_query_endsession,
+                getattr(win32con, "WM_ENDSESSION", 0x0016): self._on_endsession,
             }
 
             wc = win32gui.WNDCLASS()
@@ -357,6 +366,14 @@ class TrayIconThread(threading.Thread):
         except win32gui.error:
             pass
         win32gui.PostQuitMessage(0)
+        return 0
+
+    def _on_query_endsession(self, hwnd, msg, wparam, lparam):
+        return 1
+
+    def _on_endsession(self, hwnd, msg, wparam, lparam):
+        if wparam:
+            self.ui_queue.put(("exit", None))
         return 0
 
     def _on_balloon_msg(self, hwnd, msg, wparam, lparam):
@@ -529,7 +546,11 @@ class DesktopJSAPI:
 
     def set_portal(self, enabled: bool) -> dict:
         self._app.set_portal_enabled(bool(enabled))
-        return {"ok": True}
+        return {
+            "ok": True,
+            "portal_enabled": bool(self._app._portal_enabled),
+            "tunnel_enabled": bool(self._app._tunnel_enabled),
+        }
 
     def regen_portal_key(self) -> dict:
         self._app.regen_portal_key()
@@ -578,6 +599,54 @@ class DesktopJSAPI:
         threading.Thread(target=self._app.shutdown, daemon=True).start()
         return {"ok": True}
 
+    def save_assistant_config(self, cfg: dict) -> dict:
+        if not javier_server.asistente_disponible():
+            return {"ok": False, "message": "Asistente IA no incluido en esta edición."}
+        prev = javier_server.obtener_config_asistente()
+        saved = javier_server.actualizar_config_asistente(cfg if isinstance(cfg, dict) else {})
+        if (
+            not saved.get("activo")
+            or saved.get("modo") != "local"
+            or saved.get("modelo_local") != prev.get("modelo_local")
+        ):
+            javier_server.assistant_manager.local_llm.unload()
+        return {
+            "ok": True,
+            "assistant": javier_server.assistant_manager.get_public_status(saved),
+        }
+
+    def download_local_model(self, model_id: str | None = None) -> dict:
+        if not javier_server.asistente_disponible():
+            return {"ok": False, "message": "Asistente IA no incluido en esta edición."}
+        target = model_id or javier_server.obtener_config_asistente().get("modelo_local")
+        return javier_server.assistant_manager.local_llm.start_prepare_async(target)
+
+    def cancel_local_download(self) -> dict:
+        if not javier_server.asistente_disponible():
+            return {"ok": False, "message": "Asistente IA no incluido en esta edición."}
+        return javier_server.assistant_manager.local_llm.cancel_download()
+
+    def unload_local_model(self) -> dict:
+        if not javier_server.asistente_disponible():
+            return {"ok": False, "message": "Asistente IA no incluido en esta edición."}
+        ok, msg = javier_server.assistant_manager.local_llm.unload()
+        return {"ok": ok, "message": msg}
+
+    def delete_local_model(self, model_id: str | None = None) -> dict:
+        if not javier_server.asistente_disponible():
+            return {"ok": False, "message": "Asistente IA no incluido en esta edición."}
+        target = model_id or javier_server.obtener_config_asistente().get("modelo_local")
+        ok, msg = javier_server.assistant_manager.local_llm.delete_model(target)
+        return {"ok": ok, "message": msg}
+
+    def test_assistant_api(self, provider: str, api_key: str, model: str) -> dict:
+        if not javier_server.asistente_disponible():
+            return {"ok": False, "message": "Asistente IA no incluido en esta edición."}
+        key = (api_key or "").strip()
+        if not key:
+            key = javier_server.obtener_config_asistente().get("api_key", "")
+        return javier_server.assistant_manager.test_api_connection(provider, key, model)
+
 
 class JavierDesktopApp:
     def __init__(self, logger: logging.Logger, background: bool, updated: bool):
@@ -592,7 +661,8 @@ class JavierDesktopApp:
         self._shutting_down = False
         self._window = None
         self._window_visible = False
-        self._window_title = f"{APP_NAME} v{APP_VERSION}"
+        variant_prefix = " AI" if get_edition_variant() == "ai" else ""
+        self._window_title = f"{APP_NAME}{variant_prefix} v{APP_VERSION}"
         self._lock = threading.Lock()
         self._latest_telemetry = {}
         self._update_check_running = False
@@ -657,11 +727,12 @@ class JavierDesktopApp:
         self.js_api = DesktopJSAPI(self)
 
     def _edition_label(self) -> str:
+        variant_label = "AI" if get_edition_variant() == "ai" else "Estándar"
         if self.mode == "installed":
-            return "Instalada"
+            return f"{variant_label} • Instalada"
         if self.mode == "portable":
-            return "Portable"
-        return "Desarrollo"
+            return f"{variant_label} • Portable"
+        return f"{variant_label} • Desarrollo"
 
     def _start_tunnel(self):
         cfg = javier_server.obtener_config_tunel()
@@ -718,6 +789,8 @@ class JavierDesktopApp:
         cfg = javier_server.obtener_config_portal()
         if self._portal_enabled:
             self.portal.configure(cfg["llave"], True)
+            if not self._tunnel_enabled:
+                self.toggle_tunnel(True, notify=False)
             st = self.tunnel.get_state()
             if st.get("status") == "online":
                 self.portal.set_url(st.get("public_url"))
@@ -781,6 +854,15 @@ class JavierDesktopApp:
             "portal": portal,
             "telemetry": telemetry,
             "update": upd,
+            "variant": get_edition_variant(),
+            "has_assistant": javier_server.asistente_disponible(),
+            "assistant": (
+                javier_server.assistant_manager.get_public_status(
+                    javier_server.obtener_config_asistente()
+                )
+                if javier_server.asistente_disponible()
+                else None
+            ),
         }
 
     def show_window(self):
@@ -810,7 +892,7 @@ class JavierDesktopApp:
                 pass
 
     def check_updates_sync(self) -> dict:
-        res = updater.check_for_updates(APP_VERSION, self.mode)
+        res = updater.check_for_updates(APP_VERSION, self.mode, variant=get_edition_variant())
         if res.get("update_available"):
             self._set_update_available(res, show_ui=True)
             return {"update_available": True}
@@ -831,7 +913,7 @@ class JavierDesktopApp:
 
         def worker():
             try:
-                res = updater.check_for_updates(APP_VERSION, self.mode)
+                res = updater.check_for_updates(APP_VERSION, self.mode, variant=get_edition_variant())
                 if res.get("update_available"):
                     self._set_update_available(res, show_ui=True)
                 elif not silent:
@@ -932,7 +1014,9 @@ class JavierDesktopApp:
                 self.show_window()
 
             if self._tunnel_enabled and javier_server.sistema_configurado():
-                if self.tunnel.get_state()["status"] == "stopped":
+                tun_st = self.tunnel.get_state()["status"]
+                tun_thread = self.tunnel._thread
+                if tun_st in ("stopped", "error") and (not tun_thread or not tun_thread.is_alive()):
                     self._start_tunnel()
 
             while True:
@@ -1002,6 +1086,11 @@ class JavierDesktopApp:
             return
         self._shutting_down = True
         self.logger.info("Deteniendo %s...", APP_NAME)
+        try:
+            if javier_server.assistant_manager is not None:
+                javier_server.assistant_manager.shutdown()
+        except Exception:
+            pass
         try:
             self.portal.stop()  # avisa (cifrado) que la PC quedó offline
         except Exception:

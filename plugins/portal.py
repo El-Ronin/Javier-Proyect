@@ -95,7 +95,7 @@ def make_qr_data_uri(text: str) -> str | None:
         import segno
 
         qr = segno.make(text, error="m")
-        return qr.svg_data_uri(scale=6, border=2, dark="#0b1220", light="#ffffff")
+        return qr.svg_data_uri(scale=8, border=4, dark="#0b1220", light="#ffffff")
     except Exception:
         return None
 
@@ -122,6 +122,7 @@ class PortalPublisher:
         self._published_key: str | None = None
         self._published_url: str | None = None
         self._last_publish = 0.0
+        self._last_publish_epoch = 0.0
         self._retry_at = 0.0
         self._failures = 0
 
@@ -215,7 +216,7 @@ class PortalPublisher:
                 "enabled": self._enabled,
                 "status": self._status,
                 "detail": self._detail,
-                "last_publish": int(self._last_publish) if self._last_publish else None,
+                "last_publish": int(self._last_publish_epoch) if self._last_publish_epoch else None,
             }
 
     def get_key(self) -> str | None:
@@ -291,7 +292,7 @@ class PortalPublisher:
             except Exception as exc:
                 with self._lock:
                     self._failures += 1
-                    delay = min(5 * (2 ** (self._failures - 1)), 120)
+                    delay = min(5 * (2 ** (self._failures - 1)), 30)
                     self._retry_at = time.monotonic() + delay
                     self._status = "error"
                     self._detail = f"Sin conexión con el relay; reintentando en {delay}s"
@@ -307,6 +308,7 @@ class PortalPublisher:
                 self._published_key = key
                 self._published_url = url
                 self._last_publish = time.monotonic()
+                self._last_publish_epoch = time.time()
                 self._failures = 0
                 self._retry_at = 0.0
                 if url:

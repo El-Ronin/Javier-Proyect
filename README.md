@@ -5,13 +5,15 @@ Servidor local para automatización de tareas, control multimedia y gestión rem
 
 ## Descarga e Instalación (Windows)
 
-Puedes usar **J.A.V.I.E.R.** sin necesidad de instalar Python mediante cualquiera de los dos ejecutables oficiales (los enlaces siempre apuntan a la última versión publicada):
+Puedes usar **J.A.V.I.E.R.** sin necesidad de instalar Python mediante cualquiera de sus dos ediciones oficiales (ambas comparten tu configuración en `%APPDATA%\JAVIER\`):
 
 | Edición | Descarga Directa | Ideal para... | Dónde guarda su configuración |
 | :--- | :--- | :--- | :--- |
-| **Instalador de Windows** | [**Descargar `JAVIER-Setup.exe`**](https://github.com/El-Ronin/Javier-Proyect/releases/latest/download/JAVIER-Setup.exe) | Instalación integrada en Windows, desinstalador oficial y opción de arranque automático. | `%APPDATA%\JAVIER\` (conserva tu contraseña y botones al actualizar) |
-| **Versión Portable** | [**Descargar `JAVIER-Portable.exe`**](https://github.com/El-Ronin/Javier-Proyect/releases/latest/download/JAVIER-Portable.exe) | Ejecutar directo desde cualquier carpeta o USB sin instalar nada en el sistema. | Junto al `.exe` (`config/` y `logs/`) |
-| **Código Fuente (Desarrollo)** | `git clone https://github.com/El-Ronin/Javier-Proyect.git` | Desarrollar y probar cambios en vivo mediante `javier.bat` / `service.py`. | Carpeta del repositorio |
+| **J.A.V.I.E.R. AI — Instalador** | [**Descargar `JAVIER-AI-Setup.exe`**](https://github.com/El-Ronin/Javier-Proyect/releases/latest/download/JAVIER-AI-Setup.exe) | Incluye el **Asistente IA** (chat web, archivos por lenguaje natural, cierre de apps y apagado programado, local 1B–3B o API gratuita). | `%APPDATA%\JAVIER\` |
+| **J.A.V.I.E.R. AI — Portable** | [**Descargar `JAVIER-AI-Portable.exe`**](https://github.com/El-Ronin/Javier-Proyect/releases/latest/download/JAVIER-AI-Portable.exe) | Edición completa con **Asistente IA** en un solo `.exe` sin instalación. | Junto al `.exe` (`config/`, `logs/`, `ai/`) |
+| **J.A.V.I.E.R. Estándar — Instalador (Sin IA)** | [**Descargar `JAVIER-Setup.exe`**](https://github.com/El-Ronin/Javier-Proyect/releases/latest/download/JAVIER-Setup.exe) | Paquete ligero clásico sin módulos de IA (telemetría, multimedia, procesos, energía, túnel y portal). | `%APPDATA%\JAVIER\` |
+| **J.A.V.I.E.R. Estándar — Portable (Sin IA)** | [**Descargar `JAVIER-Portable.exe`**](https://github.com/El-Ronin/Javier-Proyect/releases/latest/download/JAVIER-Portable.exe) | Paquete ligero clásico sin instalación. | Junto al `.exe` (`config/` y `logs/`) |
+| **Código Fuente (Desarrollo)** | `git clone https://github.com/El-Ronin/Javier-Proyect.git` | Desarrollar y probar cambios en vivo mediante `javier.bat` / `service.py` (usa `JAVIER_EDITION=standard` para simular la edición sin IA). | Carpeta del repositorio |
 
 > **Nota sobre Windows SmartScreen:** Al ser un proyecto de código abierto sin certificado comercial de pago, la primera vez que abras un `.exe` descargado, Windows puede mostrar una advertencia. Haz clic en **"Más información"** → **"Ejecutar de todas formas"**.
 
@@ -26,6 +28,8 @@ Puedes usar **J.A.V.I.E.R.** sin necesidad de instalar Python mediante cualquier
 - **Actualizaciones automáticas con confirmación:** Tanto la edición instalada como la portable comprueban automáticamente si existe una versión más nueva en [GitHub Releases](https://github.com/El-Ronin/Javier-Proyect/releases/latest). Si hay una actualización disponible, te notifican y preguntan si deseas descargarla y aplicarla al instante sin perder tu configuración.
 
 ## Características
+- **Asistente J.A.V.I.E.R. en el panel web:** Chat integrado para pedir y descargar archivos personales de tu PC (ej. *"envíame el ppt Juan del escritorio"*), cerrar aplicaciones por nombre, consultar el estado del hardware y programar o cancelar apagados/reinicios.
+- **IA híbrida configurable visualmente (Local bajo demanda o API gratuita):** En *Avanzado → Asistente J.A.V.I.E.R.* de la app de escritorio puedes elegir entre un modelo local **1B–3B** (`Qwen 2.5 3B` / `1.5B` o `Llama 3.2 1B` vía `llama.cpp`, 0 MB de RAM en reposo y descarga automática por inactividad) o una API gratuita (**Google Gemini**, **Groq** u **OpenRouter** `:free`).
 - Ejecución desacoplada de comandos, protocolos y herramientas de sistema sin dependencias de rutas fijas.
 - Módulo multimedia nativo para control de volumen y reproducción mediante llamadas directas a la API de Windows.
 - Gestión de energía y seguridad del SO (apagar, reiniciar, suspender, bloqueo de sesión).
@@ -45,10 +49,12 @@ Puedes usar **J.A.V.I.E.R.** sin necesidad de instalar Python mediante cualquier
 ## Empaquetado y Publicación de Releases
 - **Compilación local** (requiere `pyinstaller` en el entorno virtual e Inno Setup 6):
   ```powershell
-  .\build_release.ps1
+  .\build_release.ps1                  # Compila ambas ediciones (standard + ai)
+  .\build_release.ps1 -Variant ai      # Solo J.A.V.I.E.R. AI
+  .\build_release.ps1 -Variant standard # Solo J.A.V.I.E.R. Estándar (sin IA)
   ```
-  Genera `dist\release\JAVIER-Setup.exe`, `dist\release\JAVIER-Portable.exe` y `dist\release\SHA256SUMS.txt`.
-- **Publicación automática en GitHub:** Al subir un tag con formato `v*` (por ejemplo `git tag v0.7.0 && git push --tags`), el workflow `.github/workflows/release.yml` compila ambas ediciones en Windows y publica el Release con los enlaces listos para descargar.
+  Genera en `dist\release\`: `JAVIER-Setup.exe`, `JAVIER-Portable.exe`, `JAVIER-AI-Setup.exe`, `JAVIER-AI-Portable.exe` y `SHA256SUMS.txt`.
+- **Publicación automática en GitHub:** Al subir un tag con formato `v*` (por ejemplo `git tag v1.0.0 && git push --tags`), el workflow `.github/workflows/release.yml` compila ambas ediciones (Estándar y AI) en Windows y publica el Release con los 4 ejecutables listos para descargar.
 
 ## Control del Servicio en Desarrollo (`javier.bat`)
 Puedes abrir `javier.bat` con doble clic para usar el menú interactivo o ejecutarlo por consola:
@@ -63,6 +69,13 @@ Puedes abrir `javier.bat` con doble clic para usar el menú interactivo o ejecut
 ```
 
 ## Changelog
+
+### v1.0.0
+- **Asistente J.A.V.I.E.R. en el panel web (`templates/index.html`, `static/js/dashboard.js`, `plugins/assistant.py`)**: Nueva tarjeta de chat conversacional en el panel remoto capaz de buscar y enviar archivos personales con enlace de descarga seguro (*"envíame el ppt Juan del escritorio"*), listar/cerrar aplicaciones por nombre, consultar telemetría, controlar multimedia y programar o cancelar apagados (`POST /api/sistema/programar-apagado` y `POST /api/sistema/cancelar-apagado`).
+- **Búsqueda segura de archivos y tokens temporales (`plugins/files.py`)**: Resolución nativa de carpetas personales de Windows (Escritorio, Documentos, Descargas, Imágenes, Música, Videos incluyendo rutas OneDrive), coincidencia difusa por nombre/tipo/carpeta, bloqueo de traversal, enlaces simbólicos y archivos sensibles (`.env`, `.key`, `settings.json`, `.ssh`), y descargas con token efímero (`/api/asistente/archivo/<token>`).
+- **Motor local 1B–3B bajo demanda (`plugins/ai_local.py`)**: Integración con `llama.cpp` (`llama-server.exe` en `127.0.0.1`) y catálogo de modelos GGUF 1B–3B (`Qwen 2.5 3B`, `Qwen 2.5 1.5B`, `Llama 3.2 1B`). Consume **0 MB de RAM cuando está en reposo**, arranca solo al chatear y se libera automáticamente tras inactividad o con *Dormir IA*.
+- **Soporte para APIs gratuitas y configuración visual en *Avanzado* (`desktop_app.py`, `templates/desktop.html`, `static/js/desktop.js`)**: Nueva tarjeta *Asistente J.A.V.I.E.R. (IA)* en la pestaña *Avanzado* de la app de escritorio para elegir visualmente entre **Local 1B–3B (Bajo demanda)** o **API Gratuita** (**Google Gemini** vía Interactions API v1, **Groq** u **OpenRouter** `:free`), descargar/eliminar modelos locales y probar la API key al instante.
+- **Ediciones diferenciadas desde un único código base (`scripts/build_packages.py`, `installer/javier.iss`, `updater.py`, `runtime_paths.py`)**: Empaquetado independiente para **J.A.V.I.E.R. Estándar (Sin IA)** (`JAVIER-Setup.exe` / `JAVIER-Portable.exe`, excluyendo los módulos de IA) y **J.A.V.I.E.R. AI** (`JAVIER-AI-Setup.exe` / `JAVIER-AI-Portable.exe`), con auto-actualizador consciente de la edición y configuración compartida en `%APPDATA%\JAVIER\`.
 
 ### v0.8.8
 - **Protección CSRF y endpoints destructivos solo por `POST` (`main.py`, `templates/`, `static/js/dashboard.js`)**: Tokens CSRF por sesión, validación de mismo origen (`Origin`, `Referer`, `Sec-Fetch-Site`), rotación de sesión en `/login` y `/setup`, y restricción a `POST` en `/logout`, `/api/sistema/*` y `/api/media/*`.

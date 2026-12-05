@@ -1,25 +1,49 @@
 import json
 import os
 import secrets
+import signal
 import threading
 import time
 from functools import wraps
 from urllib.parse import urlparse
-from flask import Flask, jsonify, request, render_template, redirect, url_for, session
+from flask import Flask, jsonify, request, render_template, redirect, url_for, session, send_file
 from werkzeug.security import generate_password_hash, check_password_hash
 from plugins.processes import obtener_top_procesos, terminar_proceso_por_nombre
-from plugins.system import apagar_equipo, reiniciar_equipo, suspender_equipo, bloquear_sesion, mostrar_escritorio
+from plugins.system import (
+    apagar_equipo,
+    reiniciar_equipo,
+    suspender_equipo,
+    bloquear_sesion,
+    mostrar_escritorio,
+    programar_apagado,
+    cancelar_apagado_programado,
+    obtener_apagado_programado,
+    calcular_segundos_hasta_hora,
+)
 from plugins.media import ajustar_volumen, alternar_reproduccion, cambiar_pista
 from plugins.telemetry import obtener_estado_sistema
-from runtime_paths import get_bundle_dir, get_config_file, get_example_config_file
+from runtime_paths import (
+    get_bundle_dir,
+    get_config_file,
+    get_edition_variant,
+    get_example_config_file,
+    has_ai_assistant,
+)
 from plugins.portal import generate_key, is_valid_key
 from version import APP_VERSION, PORTAL_ORIGIN
+
+try:
+    from plugins.assistant import AssistantManager, sanitizar_config_asistente
+except ImportError:
+    AssistantManager = None
+    sanitizar_config_asistente = None
 
 BUNDLE_DIR = get_bundle_dir()
 RUTA_CONFIG = get_config_file()
 RUTA_EJEMPLO = get_example_config_file()
 
 _config_mtime = None
+_config_lock = threading.RLock()
 
 def cargar_configuracion():
     ruta_final = RUTA_CONFIG if os.path.exists(RUTA_CONFIG) else RUTA_EJEMPLO
@@ -30,11 +54,26 @@ def cargar_configuracion():
 
 def guardar_configuracion(datos):
     global _config_mtime
-    os.makedirs(os.path.dirname(RUTA_CONFIG), exist_ok=True)
-    with open(RUTA_CONFIG, "w", encoding="utf-8") as archivo:
-        json.dump(datos, archivo, indent=4)
-    if os.path.exists(RUTA_CONFIG):
-        _config_mtime = os.path.getmtime(RUTA_CONFIG)
+    with _config_lock:
+        cfg_dir = os.path.dirname(RUTA_CONFIG)
+        if cfg_dir:
+            os.makedirs(cfg_dir, exist_ok=True)
+        tmp_path = f"{RUTA_CONFIG}.{os.getpid()}.{threading.get_ident()}.tmp"
+        try:
+            with open(tmp_path, "w", encoding="utf-8") as archivo:
+                json.dump(datos, archivo, indent=4)
+                archivo.flush()
+                os.fsync(archivo.fileno())
+            os.replace(tmp_path, RUTA_CONFIG)
+        except Exception:
+            if os.path.exists(tmp_path):
+                try:
+                    os.remove(tmp_path)
+                except OSError:
+                    pass
+            raise
+        if os.path.exists(RUTA_CONFIG):
+            _config_mtime = os.path.getmtime(RUTA_CONFIG)
 
 config = cargar_configuracion()
 _ruta_inicial = RUTA_CONFIG if os.path.exists(RUTA_CONFIG) else RUTA_EJEMPLO
@@ -55,6 +94,16 @@ app = Flask(
     template_folder=os.path.join(BUNDLE_DIR, "templates"),
     static_folder=os.path.join(BUNDLE_DIR, "static"),
 )
+assistant_manager = AssistantManager() if (has_ai_assistant() and AssistantManager is not None) else None
+
+
+def asistente_disponible() -> bool:
+    global assistant_manager
+    if not has_ai_assistant() or AssistantManager is None:
+        return False
+    if assistant_manager is None:
+        assistant_manager = AssistantManager()
+    return True
 
 # Asegura que siempre exista una secret_key válida en memoria
 clave_secreta = config.get("seguridad", {}).get("secret_key")
@@ -113,22 +162,23 @@ def _validar_mismo_origen() -> bool:
 @app.before_request
 def sincronizar_configuracion():
     global config, _config_mtime
-    ruta_activa = RUTA_CONFIG if os.path.exists(RUTA_CONFIG) else RUTA_EJEMPLO
-    if not os.path.exists(ruta_activa):
-        return
-    try:
-        mtime_actual = os.path.getmtime(ruta_activa)
-        if _config_mtime is None or mtime_actual != _config_mtime:
-            nuevos_datos = cargar_configuracion()
-            if nuevos_datos:
-                config = nuevos_datos
-                nueva_secret = config.get("seguridad", {}).get("secret_key")
-                if nueva_secret:
-                    app.secret_key = nueva_secret
-            _config_mtime = mtime_actual
-    except (OSError, json.JSONDecodeError):
-        # Conserva la última configuración válida si el JSON se está editando
-        pass
+    with _config_lock:
+        ruta_activa = RUTA_CONFIG if os.path.exists(RUTA_CONFIG) else RUTA_EJEMPLO
+        if not os.path.exists(ruta_activa):
+            return
+        try:
+            mtime_actual = os.path.getmtime(ruta_activa)
+            if _config_mtime is None or mtime_actual != _config_mtime:
+                nuevos_datos = cargar_configuracion()
+                if nuevos_datos:
+                    config = nuevos_datos
+                    nueva_secret = config.get("seguridad", {}).get("secret_key")
+                    if nueva_secret:
+                        app.secret_key = nueva_secret
+                _config_mtime = mtime_actual
+        except (OSError, json.JSONDecodeError):
+            # Conserva la última configuración válida si el JSON se está editando
+            pass
 
 def sistema_configurado():
     return bool(config.get("seguridad", {}).get("token_hash"))
@@ -143,48 +193,53 @@ def obtener_host_puerto():
     return host, puerto
 
 def obtener_config_tunel():
-    tunel_cfg = config.get("tunel")
-    if not isinstance(tunel_cfg, dict):
-        return {"activo": True, "token": "", "dominio_fijo": ""}
-    return {
-        "activo": bool(tunel_cfg.get("activo", True)),
-        "token": str(tunel_cfg.get("token", "") or ""),
-        "dominio_fijo": str(tunel_cfg.get("dominio_fijo", "") or ""),
-    }
+    with _config_lock:
+        tunel_cfg = config.get("tunel")
+        if not isinstance(tunel_cfg, dict):
+            return {"activo": True, "token": "", "dominio_fijo": ""}
+        return {
+            "activo": bool(tunel_cfg.get("activo", True)),
+            "token": str(tunel_cfg.get("token", "") or ""),
+            "dominio_fijo": str(tunel_cfg.get("dominio_fijo", "") or ""),
+        }
 
 def actualizar_config_tunel(activo):
     global config
-    if not isinstance(config.get("tunel"), dict):
-        config["tunel"] = {"activo": True, "token": "", "dominio_fijo": ""}
-    config["tunel"]["activo"] = bool(activo)
-    guardar_configuracion(config)
+    with _config_lock:
+        if not isinstance(config.get("tunel"), dict):
+            config["tunel"] = {"activo": True, "token": "", "dominio_fijo": ""}
+        config["tunel"]["activo"] = bool(activo)
+        guardar_configuracion(config)
 
 def obtener_config_portal():
     """Devuelve {'activo', 'llave'}; genera y persiste la llave la primera vez."""
     global config
-    portal_cfg = config.get("portal")
-    if not isinstance(portal_cfg, dict):
-        portal_cfg = {}
-    llave = portal_cfg.get("llave")
-    if not is_valid_key(llave):
-        llave = generate_key()
-        config["portal"] = {"activo": bool(portal_cfg.get("activo", True)), "llave": llave}
-        guardar_configuracion(config)
-    return {"activo": bool(portal_cfg.get("activo", True)), "llave": llave}
+    with _config_lock:
+        portal_cfg = config.get("portal")
+        if not isinstance(portal_cfg, dict):
+            portal_cfg = {}
+        llave = portal_cfg.get("llave")
+        if not is_valid_key(llave):
+            llave = generate_key()
+            config["portal"] = {"activo": bool(portal_cfg.get("activo", True)), "llave": llave}
+            guardar_configuracion(config)
+        return {"activo": bool(portal_cfg.get("activo", True)), "llave": llave}
 
 def actualizar_config_portal(activo):
     global config
-    actual = obtener_config_portal()
-    config["portal"] = {"activo": bool(activo), "llave": actual["llave"]}
-    guardar_configuracion(config)
+    with _config_lock:
+        actual = obtener_config_portal()
+        config["portal"] = {"activo": bool(activo), "llave": actual["llave"]}
+        guardar_configuracion(config)
 
 def regenerar_llave_portal():
     global config
-    actual = obtener_config_portal()
-    nueva = generate_key()
-    config["portal"] = {"activo": actual["activo"], "llave": nueva}
-    guardar_configuracion(config)
-    return nueva
+    with _config_lock:
+        actual = obtener_config_portal()
+        nueva = generate_key()
+        config["portal"] = {"activo": actual["activo"], "llave": nueva}
+        guardar_configuracion(config)
+        return nueva
 
 def obtener_tema_ui():
     ui_cfg = config.get("ui")
@@ -199,6 +254,29 @@ def actualizar_tema_ui(theme):
     prefs["theme"] = clean
     config["ui"] = prefs
     guardar_configuracion(config)
+
+def obtener_config_asistente():
+    if sanitizar_config_asistente is None:
+        return {"activo": False}
+    raw = config.get("asistente")
+    existing_key = raw.get("api_key", "") if isinstance(raw, dict) else ""
+    return sanitizar_config_asistente(raw, existing_key=existing_key)
+
+def actualizar_config_asistente(parcial):
+    global config
+    if sanitizar_config_asistente is None:
+        return {"activo": False}
+    actual = config.get("asistente") if isinstance(config.get("asistente"), dict) else {}
+    combinado = dict(actual)
+    if isinstance(parcial, dict):
+        combinado.update(parcial)
+    sanitizado = sanitizar_config_asistente(
+        combinado,
+        existing_key=str(actual.get("api_key", "") or ""),
+    )
+    config["asistente"] = sanitizado
+    guardar_configuracion(config)
+    return sanitizado
 
 _login_fallos = {}
 _login_lock = threading.Lock()
@@ -363,12 +441,18 @@ def login():
 @requerir_csrf
 def logout():
     tiene_header_csrf = bool(request.headers.get("X-CSRF-Token"))
+    if assistant_manager is not None:
+        assistant_manager.clear_session(session.get("chat_sid"))
     session.clear()
     if tiene_header_csrf:
         return jsonify({"status": "ok"}), 200
     return redirect(url_for('login'))
 
-VALID_UI_CARDS = ("telemetry", "media", "processes", "system")
+VALID_UI_CARDS = ("assistant", "telemetry", "media", "processes", "system")
+VALID_UI_CARDS_STANDARD = ("telemetry", "media", "processes", "system")
+
+def _valid_ui_cards():
+    return VALID_UI_CARDS if asistente_disponible() else VALID_UI_CARDS_STANDARD
 VALID_UI_THEMES = ("dark", "light", "system")
 VALID_UI_ACCENTS = ("cyan", "violet", "emerald", "amber", "rose")
 VALID_UI_DENSITIES = ("compact", "comfortable", "spacious")
@@ -402,14 +486,16 @@ def _sanitizar_ui_prefs(raw):
     if motion not in VALID_UI_MOTION:
         motion = "smooth"
 
+    valid_cards = _valid_ui_cards()
+
     def _limpiar_lista(val, completar=False):
         out = []
         if isinstance(val, list):
             for item in val:
-                if item in VALID_UI_CARDS and item not in out:
+                if item in valid_cards and item not in out:
                     out.append(item)
         if completar:
-            for c in VALID_UI_CARDS:
+            for c in valid_cards:
                 if c not in out:
                     out.append(c)
         return out
@@ -439,18 +525,35 @@ def desktop_ui():
         or not secrets.compare_digest(token, DESKTOP_UI_TOKEN)
     ):
         return "Acceso denegado.", 403
-    return render_template("desktop.html", version=APP_VERSION, theme=obtener_tema_ui())
+    return render_template(
+        "desktop.html",
+        version=APP_VERSION,
+        theme=obtener_tema_ui(),
+        has_assistant=asistente_disponible(),
+        variant=get_edition_variant(),
+    )
 
 @app.route('/')
 @requerir_login
 def panel_control():
-    return render_template("index.html", version=APP_VERSION)
+    return render_template(
+        "index.html",
+        version=APP_VERSION,
+        has_assistant=asistente_disponible(),
+        variant=get_edition_variant(),
+    )
 
 # --- API ENDPOINTS ---
 
 @app.route('/api/ping')
 def ruta_ping():
-    return jsonify({"app": "JAVIER", "status": "ok", "version": APP_VERSION})
+    return jsonify({
+        "app": "JAVIER",
+        "status": "ok",
+        "version": APP_VERSION,
+        "variant": get_edition_variant(),
+        "has_assistant": asistente_disponible(),
+    })
 
 @app.after_request
 def cors_ping_portal(respuesta):
@@ -534,6 +637,162 @@ def ruta_matar_proceso(nombre):
     codigo_http = 200 if exito else 400
     return jsonify({"status": "ok" if exito else "error", "detalle": mensaje}), codigo_http
 
+@app.route('/api/sistema/programar-apagado', methods=['POST'])
+@requerir_login
+@requerir_csrf
+def ruta_programar_apagado():
+    datos = request.get_json(silent=True) or {}
+    accion = str(datos.get("accion", "apagar") or "apagar").strip().lower()
+    hora = datos.get("hora")
+    minutos = datos.get("minutos")
+    segundos_raw = datos.get("segundos")
+
+    segundos = None
+    if hora:
+        segundos = calcular_segundos_hasta_hora(str(hora))
+        if segundos is None:
+            return jsonify({"status": "error", "detalle": "Hora inválida. Usa formato HH:MM."}), 400
+    elif minutos is not None:
+        try:
+            segundos = int(round(float(minutos) * 60))
+        except (TypeError, ValueError):
+            return jsonify({"status": "error", "detalle": "Cantidad de minutos inválida."}), 400
+    elif segundos_raw is not None:
+        try:
+            segundos = int(segundos_raw)
+        except (TypeError, ValueError):
+            return jsonify({"status": "error", "detalle": "Segundos inválidos."}), 400
+    else:
+        return jsonify({"status": "error", "detalle": "Indica minutos o una hora HH:MM."}), 400
+
+    exito, mensaje, estado = programar_apagado(segundos, accion=accion)
+    return jsonify({
+        "status": "ok" if exito else "error",
+        "detalle": mensaje,
+        "apagado_programado": estado,
+    }), (200 if exito else 400)
+
+@app.route('/api/sistema/cancelar-apagado', methods=['POST'])
+@requerir_login
+@requerir_csrf
+def ruta_cancelar_apagado():
+    exito, mensaje = cancelar_apagado_programado()
+    return jsonify({
+        "status": "ok" if exito else "error",
+        "detalle": mensaje,
+        "apagado_programado": obtener_apagado_programado(),
+    }), (200 if exito else 400)
+
+@app.route('/api/sistema/apagado-estado')
+@requerir_login
+def ruta_apagado_estado():
+    return jsonify({"status": "ok", "apagado_programado": obtener_apagado_programado()}), 200
+
+def _respuesta_asistente_no_disponible():
+    return jsonify({
+        "status": "error",
+        "error": "El Asistente IA no está incluido en esta edición de J.A.V.I.E.R.",
+    }), 404
+
+@app.route('/api/asistente/estado')
+@requerir_login
+def ruta_asistente_estado():
+    if not asistente_disponible():
+        return _respuesta_asistente_no_disponible()
+    estado = assistant_manager.get_public_status(obtener_config_asistente())
+    return jsonify({"status": "ok", "asistente": estado}), 200
+
+@app.route('/api/asistente/chat', methods=['POST'])
+@requerir_login
+@requerir_csrf
+def ruta_asistente_chat():
+    if not asistente_disponible():
+        return _respuesta_asistente_no_disponible()
+    datos = request.get_json(silent=True) or {}
+    mensaje = datos.get("mensaje")
+    if not isinstance(mensaje, str):
+        return jsonify({"status": "error", "reply": "Mensaje no válido."}), 400
+    mensaje = mensaje.strip()
+    if not mensaje:
+        return jsonify({"status": "error", "reply": "Escribe un mensaje para el asistente."}), 400
+    if len(mensaje) > 2000:
+        return jsonify({"status": "error", "reply": "El mensaje es demasiado largo (máximo 2000 caracteres)."}), 400
+
+    if "chat_sid" not in session:
+        session["chat_sid"] = secrets.token_hex(12)
+
+    res = assistant_manager.chat(session["chat_sid"], mensaje, obtener_config_asistente())
+    return jsonify(res), 200
+
+@app.route('/api/asistente/limpiar', methods=['POST'])
+@requerir_login
+@requerir_csrf
+def ruta_asistente_limpiar():
+    if not asistente_disponible():
+        return _respuesta_asistente_no_disponible()
+    assistant_manager.clear_session(session.get("chat_sid"))
+    return jsonify({"status": "ok"}), 200
+
+@app.route('/api/asistente/dormir', methods=['POST'])
+@requerir_login
+@requerir_csrf
+def ruta_asistente_dormir():
+    if not asistente_disponible():
+        return _respuesta_asistente_no_disponible()
+    exito, mensaje = assistant_manager.local_llm.unload()
+    return jsonify({
+        "status": "ok" if exito else "error",
+        "detalle": mensaje,
+        "asistente": assistant_manager.get_public_status(obtener_config_asistente()),
+    }), 200
+
+@app.route('/api/asistente/confirmar', methods=['POST'])
+@requerir_login
+@requerir_csrf
+def ruta_asistente_confirmar():
+    if not asistente_disponible():
+        return _respuesta_asistente_no_disponible()
+    datos = request.get_json(silent=True) or {}
+    token = str(datos.get("token") or "").strip()
+    decision = str(datos.get("decision") or "").strip().lower()
+    if decision not in ("confirm", "cancel"):
+        return jsonify({"status": "error", "detalle": "Decisión no válida."}), 400
+    res = assistant_manager.resolve_pending_action(
+        session.get("chat_sid", ""), token, decision
+    )
+    return jsonify(res), (200 if res.get("status") == "ok" else 400)
+
+@app.route('/api/asistente/archivo/<token>')
+@requerir_login
+def ruta_asistente_archivo(token):
+    if not asistente_disponible():
+        return _respuesta_asistente_no_disponible()
+    cfg = obtener_config_asistente()
+    max_bytes = int(cfg.get("max_archivo_mb", 100) or 100) * 1024 * 1024
+    path, nombre = assistant_manager.file_store.resolve(token, max_bytes=max_bytes)
+    if not path or not nombre:
+        return jsonify({"error": "Archivo no encontrado o enlace expirado."}), 404
+    resp = send_file(path, as_attachment=True, download_name=nombre, conditional=True)
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
 if __name__ == '__main__':
+    def _shutdown_handler(signum, frame):
+        if assistant_manager is not None:
+            assistant_manager.shutdown()
+        raise SystemExit(0)
+
+    for _sig in (signal.SIGINT, getattr(signal, "SIGTERM", None)):
+        if _sig is not None:
+            try:
+                signal.signal(_sig, _shutdown_handler)
+            except (ValueError, OSError):
+                pass
+
     host, puerto = obtener_host_puerto()
-    app.run(host=host, port=puerto, debug=False, threaded=True)
+    try:
+        app.run(host=host, port=puerto, debug=False, threaded=True)
+    finally:
+        if assistant_manager is not None:
+            assistant_manager.shutdown()

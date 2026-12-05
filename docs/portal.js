@@ -29,9 +29,11 @@
     var topic = null;
     var stream = null;
     var pollTimer = null;
+    var safetyPollTimer = null;
     var evalTimer = null;
     var retryTimer = null;
     var evalSeq = 0;
+    var pingFailures = 0;
     var latest = null; // {u, t, v}
     var seenIds = new Set();
     var redirecting = false;
@@ -141,12 +143,21 @@
         if (seq !== evalSeq || gen !== generation || redirecting) return;
 
         if (ok) {
+            pingFailures = 0;
             redirecting = true;
             setView("found", "✓", "¡Tu PC está en línea!", "Redirigiendo a tu panel…");
+            els.open.textContent = "Abrir ahora";
             els.open.href = target + "/";
             els.open.classList.remove("hidden");
-            setTimeout(function () { window.location.replace(target + "/"); }, REDIRECT_DELAY_MS);
+            setTimeout(function () { window.location.assign(target + "/"); }, REDIRECT_DELAY_MS);
         } else {
+            pingFailures += 1;
+            pollOnce(gen);
+            if (pingFailures >= 2) {
+                els.open.textContent = "Intentar abrir enlace";
+                els.open.href = target + "/";
+                els.open.classList.remove("hidden");
+            }
             setView(
                 "waiting", "⏻", "Tu PC se está conectando…",
                 "El enlace ya fue publicado pero aún no responde. Reintentando automáticamente."
@@ -169,6 +180,9 @@
             var payload = await P.decryptMessage(key, msg.message);
             if (gen !== generation) return;
             if (!latest || payload.t >= latest.t) {
+                if (!latest || latest.u !== payload.u) {
+                    pingFailures = 0;
+                }
                 latest = { u: payload.u, t: payload.t, v: payload.v };
             }
             // Agrupa los mensajes del historial que llegan juntos al conectar.
@@ -228,8 +242,10 @@
         generation += 1;
         if (stream) { stream.close(); stream = null; }
         stopPolling();
+        if (safetyPollTimer) { clearInterval(safetyPollTimer); safetyPollTimer = null; }
         clearTimeout(evalTimer);
         clearTimeout(retryTimer);
+        pingFailures = 0;
         redirecting = false;
     }
 
@@ -248,6 +264,9 @@
         topic = await P.deriveTopic(key);
         if (gen !== generation) return;
         startStream(gen);
+        safetyPollTimer = setInterval(function () {
+            if (!redirecting && key && !document.hidden) pollOnce(gen);
+        }, 20000);
         scheduleEvaluate(1500); // si el historial está vacío, muestra "esperando"
     }
 
@@ -293,7 +312,10 @@
 
     window.addEventListener("hashchange", route);
     document.addEventListener("visibilitychange", function () {
-        if (!document.hidden && key && !redirecting) scheduleEvaluate(100);
+        if (!document.hidden && key && !redirecting) {
+            pollOnce(generation);
+            scheduleEvaluate(250);
+        }
     });
     setInterval(renderSeen, 30000);
 

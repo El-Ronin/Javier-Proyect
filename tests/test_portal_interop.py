@@ -205,6 +205,161 @@ class PublisherTests(unittest.TestCase):
         dead._stop.set()
         dead._wake.set()
 
+    def test_last_publish_is_unix_epoch(self):
+        before = int(time.time())
+        self.pub.configure(self.key, True)
+        self.pub.start()
+        self.pub.set_url("https://epoch-check.trycloudflare.com")
+        self.assertTrue(self.wait_for(1))
+        end = time.time() + 3
+        state = self.pub.get_state()
+        while time.time() < end and state.get("status") != "published":
+            time.sleep(0.05)
+            state = self.pub.get_state()
+        self.assertEqual(state["status"], "published")
+        self.assertIsNotNone(state["last_publish"])
+        self.assertGreaterEqual(state["last_publish"], 1_700_000_000)
+        self.assertGreaterEqual(state["last_publish"], before - 2)
+        self.assertLessEqual(state["last_publish"], int(time.time()) + 2)
+
+
+class TunnelAndPortalResilienceTests(unittest.TestCase):
+    def test_qr_uses_4_module_quiet_zone(self):
+        import urllib.parse
+        import segno
+
+        link = portal.build_portal_link(portal.generate_key())
+        uri = portal.make_qr_data_uri(link)
+        self.assertTrue(uri and uri.startswith("data:image/svg+xml"))
+        svg_text = urllib.parse.unquote(uri.split(",", 1)[1])
+        expected_svg = urllib.parse.unquote(
+            segno.make(link, error="m").svg_data_uri(
+                scale=8, border=4, dark="#0b1220", light="#ffffff"
+            ).split(",", 1)[1]
+        )
+        self.assertEqual(svg_text, expected_svg)
+
+    def test_tunnel_retries_transient_boot_error_and_waits_for_registration(self):
+        import io
+        from unittest.mock import patch
+        from plugins import tunnel
+
+        mgr = tunnel.CloudflareTunnelManager()
+        notified = []
+        mgr.on_url_change = notified.append
+
+        ensure_calls = {"n": 0}
+        reg_gate = threading.Event()
+        url_printed = threading.Event()
+        registered_emitted = threading.Event()
+
+        def fake_ensure():
+            ensure_calls["n"] += 1
+            if ensure_calls["n"] == 1:
+                raise OSError("Sin red aún al arrancar Windows")
+            return "cloudflared.exe"
+
+        class FakeStdout:
+            def __init__(self):
+                self._step = 0
+
+            def readline(self):
+                self._step += 1
+                if self._step == 1:
+                    url_printed.set()
+                    return "2026-01-01T00:00:00Z INF | https://early-boot.trycloudflare.com |\n"
+                if self._step == 2:
+                    reg_gate.wait(timeout=5)
+                    registered_emitted.set()
+                    return "2026-01-01T00:00:01Z INF Registered tunnel connection connIndex=0\n"
+                time.sleep(0.05)
+                return ""
+
+            def close(self):
+                pass
+
+        class FakeProc:
+            def __init__(self):
+                self.stdout = FakeStdout()
+                self._rc = None
+
+            def poll(self):
+                return self._rc
+
+            def terminate(self):
+                self._rc = 0
+                reg_gate.set()
+
+            def wait(self, timeout=None):
+                return 0
+
+            def kill(self):
+                self._rc = -9
+
+        with (
+            patch.object(mgr, "ensure_binary", side_effect=fake_ensure),
+            patch.object(mgr, "_kill_orphan_cloudflared"),
+            patch.object(mgr, "_sleep_while_enabled", side_effect=lambda _s: bool(mgr._enabled)),
+            patch("plugins.tunnel.subprocess.Popen", return_value=FakeProc()),
+        ):
+            mgr.start(5001)
+            self.assertTrue(url_printed.wait(timeout=3))
+            time.sleep(0.1)
+            # URL aún no publicada hasta confirmar Registered tunnel connection
+            self.assertEqual(ensure_calls["n"], 2)
+            self.assertEqual(notified, [])
+            self.assertEqual(mgr.get_state()["status"], "connecting")
+
+            reg_gate.set()
+            self.assertTrue(registered_emitted.wait(timeout=3))
+            end = time.time() + 3
+            while time.time() < end and not notified:
+                time.sleep(0.05)
+
+            self.assertEqual(notified, ["https://early-boot.trycloudflare.com"])
+            self.assertEqual(mgr.get_state()["status"], "online")
+            self.assertEqual(mgr.get_state()["public_url"], "https://early-boot.trycloudflare.com")
+            mgr.stop()
+
+    def test_guardar_configuracion_atomic_preserves_portal_key(self):
+        import tempfile
+        import main
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = os.path.join(tmp, "settings.json")
+            with open(cfg_path, "w", encoding="utf-8") as f:
+                json.dump({"servidor": {"host": "0.0.0.0", "puerto": 5001}}, f)
+
+            orig = (main.RUTA_CONFIG, main.RUTA_EJEMPLO, main.config, main._config_mtime)
+            try:
+                main.RUTA_CONFIG = cfg_path
+                main.RUTA_EJEMPLO = cfg_path
+                main.config = main.cargar_configuracion()
+                main._config_mtime = os.path.getmtime(cfg_path)
+
+                p_cfg = main.obtener_config_portal()
+                main.actualizar_config_tunel(True)
+                main.actualizar_config_portal(True)
+
+                with open(cfg_path, "r", encoding="utf-8") as f:
+                    on_disk = json.load(f)
+                self.assertEqual(on_disk["portal"]["llave"], p_cfg["llave"])
+                self.assertTrue(on_disk["portal"]["activo"])
+                self.assertTrue(on_disk["tunel"]["activo"])
+                leftover_tmp = [n for n in os.listdir(tmp) if n.endswith(".tmp")]
+                self.assertEqual(leftover_tmp, [])
+            finally:
+                main.RUTA_CONFIG, main.RUTA_EJEMPLO, main.config, main._config_mtime = orig
+
+    def test_portal_js_preserves_history_and_polls_on_recovery(self):
+        portal_js_path = os.path.join(ROOT, "docs", "portal.js")
+        with open(portal_js_path, "r", encoding="utf-8") as f:
+            js = f.read()
+        self.assertIn("window.location.assign(", js)
+        self.assertNotIn("window.location.replace(", js)
+        self.assertIn("pollOnce(gen)", js)
+        self.assertIn("pollOnce(generation)", js)
+
 
 if __name__ == "__main__":
     unittest.main()
